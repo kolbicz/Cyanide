@@ -4,7 +4,7 @@
 
 # Cyanide 1.40.0
 
-Cyanide in 14 languages, and decrypted IPAs with their own bundle ID.
+Cyanide in 15 languages, and decrypted IPAs with their own bundle ID.
 
 ## New
 
