@@ -2269,6 +2269,11 @@ static void settings_install_screen_awake_observers(void)
                 settings_apply_nicebarlite_once_async("screen awake");
                 settings_apply_labels_once_async("screen awake");
                 settings_resume_livewp_after_wake_async("screen awake");
+                // The sleep-time KRW detach stopped the icon live loop (and
+                // left its stop flag set, so a burst alone exits at once);
+                // restart it so themed icons keep being repaired in the
+                // background instead of only after Cyanide is reopened.
+                settings_start_themer_live_loop();
                 settings_schedule_themer_quiet_repair_burst("screen awake");
                 settings_restart_gravity_motion_if_active("screen awake");
             }
@@ -2291,6 +2296,7 @@ static void settings_install_screen_awake_observers(void)
                 settings_apply_nicebarlite_once_async("screen awake");
                 settings_apply_labels_once_async("display awake");
                 settings_resume_livewp_after_wake_async("display awake");
+                settings_start_themer_live_loop();
                 settings_schedule_themer_quiet_repair_burst("display awake");
                 settings_restart_gravity_motion_if_active("display awake");
             }
