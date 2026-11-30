@@ -777,6 +777,10 @@ static volatile int g_gravity_motion_stop_requested = 1;
 static volatile uint64_t g_gravity_motion_generation = 0;
 static CMMotionManager *g_gravity_motion_manager = nil;
 static volatile int g_themer_live_running = 0;
+// Set when a start request lands while the loop is still stopping (a screen
+// wake right after a lock, before the previous loop has exited). The exiting
+// loop restarts itself if the screen is still awake, so the request is not lost.
+static volatile int g_themer_live_restart_pending = 0;
 static volatile int g_themer_live_stop_requested = 0;
 static volatile int g_themer_repair_running = 0;
 static volatile uint64_t g_themer_repair_generation = 0;
@@ -6522,6 +6526,11 @@ static void settings_start_themer_live_loop(void)
     }
 
     if (__sync_lock_test_and_set(&g_themer_live_running, 1)) {
+        if (g_themer_live_stop_requested) {
+            __sync_lock_test_and_set(&g_themer_live_restart_pending, 1);
+            printf("[SETTINGS] Themer dynamic live loop still stopping; restart queued\n");
+            return;
+        }
         static volatile int loggedAlready = 0;
         if (__sync_bool_compare_and_swap(&loggedAlready, 0, 1)) {
             printf("[SETTINGS] Themer dynamic live loop already running\n");
@@ -6535,6 +6544,7 @@ static void settings_start_themer_live_loop(void)
     }
 
     g_themer_live_stop_requested = 0;
+    __sync_lock_release(&g_themer_live_restart_pending);
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         NSUInteger tick = 0;
         NSUInteger failures = 0;
@@ -6665,6 +6675,14 @@ static void settings_start_themer_live_loop(void)
                    (unsigned long)failures,
                    g_themer_live_stop_requested);
             __sync_lock_release(&g_themer_live_running);
+            // Only restart while the screen is awake: after a sleep the
+            // background detach owns the session and the next wake restarts.
+            if (__sync_lock_test_and_set(&g_themer_live_restart_pending, 0) &&
+                settings_screen_awake_cached() &&
+                !settings_cleanup_in_progress()) {
+                printf("[SETTINGS] Themer dynamic live loop restarting (queued while stopping)\n");
+                settings_start_themer_live_loop();
+            }
         }
     });
 }
