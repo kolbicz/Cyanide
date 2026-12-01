@@ -1139,6 +1139,49 @@ static uint64_t icon_at_index_transient(uint64_t model, uint64_t index)
     return r_msg2_main(icons, "objectAtIndex:", index, 0, 0, 0);
 }
 
+// 1 = this page model holds the icon, 0 = it doesn't, -1 = unreadable.
+static int model_contains_icon(uint64_t model, uint64_t icon)
+{
+    if (!r_is_objc_ptr(model) || !r_is_objc_ptr(icon)) return -1;
+    uint64_t icons = r_msg2_main(model, "icons", 0, 0, 0, 0);
+    if (!r_last_main_ok() || !r_is_objc_ptr(icons)) return -1;
+    uint64_t index = r_msg2_main(icons, "indexOfObjectIdenticalTo:", icon, 0, 0, 0);
+    if (!r_last_main_ok()) return -1;
+    return index == (uint64_t)NSNotFound ? 0 : 1;
+}
+
+// Grid cells of a page model (columns x rows); UINT64_MAX when unreadable.
+static uint64_t model_grid_cells(uint64_t model, uint64_t *colsOut)
+{
+    if (!r_is_objc_ptr(model) || !r_responds(model, "gridSize")) return UINT64_MAX;
+    uint64_t grid = r_msg2(model, "gridSize", 0, 0, 0, 0);
+    if (!r_last_call_ok()) return UINT64_MAX;
+    uint64_t cols = grid & 0xffffULL;
+    uint64_t rows = (grid >> 16) & 0xffffULL;
+    if (!cols || !rows) return UINT64_MAX;
+    if (colsOut) *colsOut = cols;
+    return cols * rows;
+}
+
+// Adds rows to a page's grid until it has `needed` cells. Must run BEFORE the
+// icon that needs the cell is inserted: a page drops what doesn't fit at the
+// moment of the insert (see arrange_make_room), growing afterwards is too late.
+static bool grow_model_grid_to_fit(uint64_t model, uint64_t needed, uint64_t page)
+{
+    uint64_t cols = 0;
+    uint64_t cells = model_grid_cells(model, &cols);
+    if (cells == UINT64_MAX) return false;
+    if (cells >= needed) return true;
+    if (!r_responds(model, "setGridSize:")) return false;
+    uint64_t rows = (needed + cols - 1) / cols;
+    uint64_t newGrid = ((rows & 0xffffULL) << 16) | (cols & 0xffffULL);
+    r_msg2(model, "setGridSize:", newGrid, 0, 0, 0);
+    if (!r_last_call_ok()) return false;
+    printf("[SBC:ARRANGE] page[%llu] grid grown to %llux%llu so %llu icon(s) fit\n",
+           page, cols, rows, needed);
+    return true;
+}
+
 static uint64_t wait_for_page_count(uint64_t rootFolder, uint64_t page,
                                     uint64_t expected)
 {
@@ -1250,6 +1293,15 @@ static bool move_icon_between_pages(uint64_t rootFolder,
                tag, destinationCountBefore, destinationCountAfter);
     }
 
+    // A full page keeps its count by dropping its own last icon when one is
+    // inserted, so an unchanged count does not prove the insert didn't run.
+    // Restoring an icon that did land would put it on two pages.
+    if (model_contains_icon(page_model_at(rootFolder, destinationPage), icon) == 1) {
+        printf("[SBC:MOVE] %s landed, but page[%llu] was full and dropped an icon for it\n",
+               tag, destinationPage);
+        return false;
+    }
+
     printf("[SBC:MOVE] %s insertion failed; restoring source page\n", tag);
     restore_icon_to_page(rootFolder, sourcePage, sourceIndex, icon,
                          sourceCountBefore, tag);
@@ -1318,6 +1370,15 @@ static bool move_icon_fast(uint64_t rootFolder, uint64_t sourceModel,
             printf("[SBC:MOVE] %s insertion reply lost but the insert ran\n", tag);
             return true;
         }
+        if (settled == destinationCountBefore &&
+            model_contains_icon(page_model_at(rootFolder, destinationPage), icon) == 1) {
+            // Same count, but the icon is there: the page was full and
+            // dropped one of its own. Not a case for a restore.
+            printf("[SBC:MOVE] %s landed, but page[%llu] was full and dropped an icon for it\n",
+                   tag, destinationPage);
+            *needsVerify = true;
+            return false;
+        }
         if (settled == destinationCountBefore) {
             printf("[SBC:MOVE] %s insertion reply lost and the insert did not run; restoring source page\n", tag);
             restore_icon_to_page(rootFolder, sourcePage, sourceIndex, icon,
@@ -1331,6 +1392,115 @@ static bool move_icon_fast(uint64_t rootFolder, uint64_t sourceModel,
     return true;
 }
 
+// ---- Rebalance -------------------------------------------------------------
+//
+// A page list never holds more than its grid for long: when an icon is
+// inserted into a page that is already full, SpringBoard drops ("bounces")
+// that page's trailing icons to make the count fit again. Its own folder code
+// catches what is bounced and puts it on the next page; a direct
+// insertIcon:atIndex: on the list model -- which is what the arrange does --
+// gets it handed back as a return value nobody can use, so the icon ends up
+// on no page until the next respring.
+//
+// That was the "missing icon after a run" bug (Dec 2026 log: page[1] 28 icons,
+// page[2] full at 25, moved=3, no failed move -- and three apps gone; the
+// same signature on Nov 20 and Nov 22, where the page after the overflowing
+// one always read exactly 25 and nothing ever cascaded further). The count
+// never showed it: the fast path assumed the next page grew by one per insert
+// and never re-read it.
+//
+// So an insert must never hit a full page. arrange_make_room passes a full
+// page's own last icon on first (recursively, growing the last page's grid
+// when there is no next page), and every page's live count is compared with
+// the tracked one when the loop reaches it.
+typedef struct {
+    uint64_t rootFolder;
+    uint64_t pages;
+    int firstPageIcons;
+    int otherPageIcons;
+    bool fast;
+    bool needsVerify;                          // re-run with per-move verification
+    int moved;
+    uint64_t counts[SBC_PAGE_VIEW_CACHE_MAX];  // tracked icon count per page
+    uint64_t cells[SBC_PAGE_VIEW_CACHE_MAX];   // grid cells per page, read on demand
+} SBCArrange;
+
+static uint64_t arrange_target(const SBCArrange *a, uint64_t page)
+{
+    return (uint64_t)(page == 0 ? a->firstPageIcons : a->otherPageIcons);
+}
+
+static bool arrange_read_count(SBCArrange *a, uint64_t page)
+{
+    if (a->counts[page] == UINT64_MAX) {
+        a->counts[page] = icon_array_count_transient(page_model_at(a->rootFolder, page));
+    }
+    return a->counts[page] != UINT64_MAX;
+}
+
+static bool arrange_push_last_forward(SBCArrange *a, uint64_t page);
+
+// Leaves room for one more icon on `page`. False when that can't be
+// guaranteed; nothing may be inserted into the page then.
+static bool arrange_make_room(SBCArrange *a, uint64_t page)
+{
+    if (page >= a->pages) return false;
+    if (!arrange_read_count(a, page)) {
+        a->needsVerify = a->fast;   // the per-move path re-reads live counts
+        return false;
+    }
+    uint64_t model = page_model_at(a->rootFolder, page);
+    if (page + 1 >= a->pages) {
+        // No page to pass icons on to: grow the grid instead, before the
+        // insert. Unreadable grid: nothing to compare with, as before.
+        uint64_t cells = model_grid_cells(model, NULL);
+        if (cells == UINT64_MAX || a->counts[page] < cells) return true;
+        bool grown = grow_model_grid_to_fit(model, a->counts[page] + 1, page);
+        // A grid change can rebuild the list view and its model.
+        reset_page_view_cache(a->rootFolder);
+        return grown;
+    }
+    if (a->cells[page] == UINT64_MAX) a->cells[page] = model_grid_cells(model, NULL);
+    uint64_t limit = arrange_target(a, page);
+    // A page whose grid couldn't be set to the target count keeps a smaller one.
+    if (a->cells[page] != UINT64_MAX && a->cells[page] < limit) limit = a->cells[page];
+    while (a->counts[page] >= limit) {
+        if (!arrange_push_last_forward(a, page)) return false;
+    }
+    return true;
+}
+
+// Moves the last icon of `page` to the front of the next page, which keeps
+// the order of an overflow block. Room is made on the next page first.
+static bool arrange_push_last_forward(SBCArrange *a, uint64_t page)
+{
+    uint64_t next = page + 1;
+    if (next >= a->pages || !arrange_read_count(a, page) || a->counts[page] == 0) return false;
+    if (!arrange_make_room(a, next)) return false;
+    // Making room can have changed a grid; read the model after it.
+    uint64_t model = page_model_at(a->rootFolder, page);
+    uint64_t index = a->counts[page] - 1;
+    uint64_t icon = icon_at_index_transient(model, index);
+    if (!r_is_objc_ptr(icon)) return false;
+    bool didMove;
+    if (a->fast) {
+        bool needsVerify = false;
+        didMove = move_icon_fast(a->rootFolder, model, page, index, next, 0,
+                                 a->counts[page], a->counts[next],
+                                 icon, "page overflow", &needsVerify);
+        if (needsVerify) a->needsVerify = true;
+    } else {
+        didMove = move_icon_between_pages(a->rootFolder, page, index, next, 0,
+                                          a->counts[page], a->counts[next],
+                                          icon, "page overflow");
+    }
+    if (!didMove) return false;
+    a->counts[page]--;
+    a->counts[next]++;
+    a->moved++;
+    return true;
+}
+
 // fast=true drops the per-move settles and verifies each page's final count once.
 // If that single check ever disagrees with the tracked count, the whole arrange
 // is re-run with fast=false -- move_icon_between_pages settling every move --
@@ -1339,114 +1509,87 @@ static bool move_icon_fast(uint64_t rootFolder, uint64_t sourceModel,
 static int rebalance_impl(uint64_t rootFolder, uint64_t count,
                           int firstPageIcons, int otherPageIcons, bool fast)
 {
-    int moved = 0;
+    if (count > SBC_PAGE_VIEW_CACHE_MAX) count = SBC_PAGE_VIEW_CACHE_MAX;
+    // Static: the struct is ~1 KB and the slow re-run recurses once.
+    static SBCArrange arrange;
+    SBCArrange *a = &arrange;
+    memset(a, 0, sizeof(*a));
+    a->rootFolder = rootFolder;
+    a->pages = count;
+    a->firstPageIcons = firstPageIcons;
+    a->otherPageIcons = otherPageIcons;
+    a->fast = fast;
+    for (uint64_t i = 0; i < SBC_PAGE_VIEW_CACHE_MAX; i++) {
+        a->counts[i] = UINT64_MAX;
+        a->cells[i] = UINT64_MAX;
+    }
+
     bool failed = false;
     reset_page_view_cache(rootFolder);
     // Donor cursor, carried across pages -- see the fill loop below.
     uint64_t donorPage = 0;
-    uint64_t donorCount = UINT64_MAX;
     for (uint64_t page = 0; page + 1 < count; page++) {
         uint64_t model = page_model_at(rootFolder, page);
         if (!r_is_objc_ptr(model)) {
             failed = true;
             continue;
         }
-        uint64_t desired = (uint64_t)(page == 0 ? firstPageIcons : otherPageIcons);
+        uint64_t desired = arrange_target(a, page);
         uint64_t current = icon_array_count_transient(model);
         if (current == UINT64_MAX) {
             printf("[SBC:ARRANGE] page[%llu] icon array unavailable\n", page);
             failed = true;
             continue;
         }
+        // Icons were pushed into this page from the one before it: the live
+        // count must be the tracked one. A lower count means the page dropped
+        // icons instead of taking them.
+        if (a->counts[page] != UINT64_MAX && a->counts[page] != current) {
+            printf("[SBC:ARRANGE] page[%llu] holds %llu icon(s), %llu expected after the moves into it\n",
+                   page, current, a->counts[page]);
+            if (fast) {
+                return rebalance_impl(rootFolder, count, firstPageIcons,
+                                      otherPageIcons, false);
+            }
+            failed = true;
+        }
+        a->counts[page] = current;
         uint64_t before = current;
 
         // Push overflow forward. Taking the last icon and inserting it at
         // index zero preserves the original order of the overflow block.
-        //
-        // destinationCount is carried across iterations: every successful move
-        // inserts exactly one icon into page+1, so re-reading it costs four
-        // remote round trips to learn a number we already know.
-        uint64_t destinationCount = UINT64_MAX;
-        while (current > desired) {
-            model = page_model_at(rootFolder, page);
-            uint64_t iconIndex = current - 1;
-            uint64_t icon = icon_at_index_transient(model, iconIndex);
-            bool didMove;
-            bool needsVerify = false;
-            if (fast) {
-                // move_icon_fast settles a lost reply by count, so the
-                // destination count must be known even in fast mode (once
-                // per page, carried across iterations). If it can't be read,
-                // the slow path re-reads live counts instead.
-                if (destinationCount == UINT64_MAX) {
-                    destinationCount = icon_array_count_transient(
-                        page_model_at(rootFolder, page + 1));
-                    if (destinationCount == UINT64_MAX) {
-                        return rebalance_impl(rootFolder, count, firstPageIcons,
-                                              otherPageIcons, false);
-                    }
-                }
-                didMove = r_is_objc_ptr(icon) &&
-                    move_icon_fast(rootFolder, model, page, iconIndex, page + 1, 0,
-                                   current, destinationCount,
-                                   icon, "page overflow", &needsVerify);
-                if (didMove) destinationCount++;
-            } else {
-                if (destinationCount == UINT64_MAX) {
-                    destinationCount = icon_array_count_transient(
-                        page_model_at(rootFolder, page + 1));
-                    if (destinationCount == UINT64_MAX) {
-                        failed = true;
-                        break;
-                    }
-                }
-                didMove = r_is_objc_ptr(icon) &&
-                    move_icon_between_pages(rootFolder, page, iconIndex,
-                                            page + 1, 0, current, destinationCount,
-                                            icon, "page overflow");
-                destinationCount++;
-            }
-            if (!didMove) {
-                // Insert status unknown: re-run with per-move verification,
-                // which re-reads live counts instead of trusting ours.
-                if (needsVerify) {
+        while (a->counts[page] > desired) {
+            if (!arrange_push_last_forward(a, page)) {
+                // Outcome unknown: re-run with per-move verification, which
+                // re-reads live counts instead of trusting ours.
+                if (fast && a->needsVerify) {
                     return rebalance_impl(rootFolder, count, firstPageIcons,
                                           otherPageIcons, false);
                 }
                 return -1;
             }
-            moved++;
-            current--;
         }
 
         // Fill a short page from the first non-empty later page. This also
         // closes gaps when SpringBoard has left an empty intermediate page.
         //
-        // donorPage/donorCount persist across both this loop and the outer page
-        // loop. The scan used to restart at page+1 for every single icon, so
-        // filling a 25-icon page whose donor sat four pages away re-walked those
-        // four pages 25 times over -- and each step of that walk is four remote
-        // round trips. Nothing in this function ever puts icons back into a page
-        // between `page` and `donorPage`, so once the scan has passed a page it
-        // cannot become non-empty again and rescanning it can only confirm what
-        // is already known.
-        while (current < desired) {
-            if (donorPage <= page) {
-                donorPage = page + 1;
-                donorCount = UINT64_MAX;
-            }
+        // donorPage persists across both this loop and the outer page loop.
+        // The scan used to restart at page+1 for every single icon, so filling
+        // a 25-icon page whose donor sat four pages away re-walked those four
+        // pages 25 times over -- and each step of that walk is four remote
+        // round trips. A page the scan has passed was empty, and an empty page
+        // has nothing to push forward, so nothing puts icons back between
+        // `page` and `donorPage`. Counts come from the tracked array, which
+        // every move keeps current.
+        while (a->counts[page] < desired) {
+            if (donorPage <= page) donorPage = page + 1;
             while (donorPage < count) {
-                if (donorCount == UINT64_MAX) {
-                    donorCount = icon_array_count_transient(
-                        page_model_at(rootFolder, donorPage));
-                }
-                if (donorCount == UINT64_MAX) {
+                if (!arrange_read_count(a, donorPage)) {
                     failed = true;
                     break;
                 }
-                if (donorCount > 0) break;
+                if (a->counts[donorPage] > 0) break;
                 donorPage++;
-                donorCount = UINT64_MAX;
             }
             if (failed) break;
             if (donorPage >= count) break;
@@ -1456,13 +1599,14 @@ static int rebalance_impl(uint64_t rootFolder, uint64_t count,
             bool needsVerify = false;
             if (fast) {
                 didMove = r_is_objc_ptr(icon) &&
-                    move_icon_fast(rootFolder, donorModel, donorPage, 0, page, current,
-                                   donorCount, current,
+                    move_icon_fast(rootFolder, donorModel, donorPage, 0, page, a->counts[page],
+                                   a->counts[donorPage], a->counts[page],
                                    icon, "page fill", &needsVerify);
             } else {
                 didMove = r_is_objc_ptr(icon) &&
                     move_icon_between_pages(rootFolder, donorPage, 0,
-                                            page, current, donorCount, current,
+                                            page, a->counts[page],
+                                            a->counts[donorPage], a->counts[page],
                                             icon, "page fill");
             }
             if (!didMove) {
@@ -1474,9 +1618,9 @@ static int rebalance_impl(uint64_t rootFolder, uint64_t count,
                 }
                 return -1;
             }
-            moved++;
-            current++;
-            donorCount--;
+            a->moved++;
+            a->counts[page]++;
+            a->counts[donorPage]--;
         }
 
         // Batch verify: one settle per page replaces the two-per-move settles.
@@ -1484,54 +1628,54 @@ static int rebalance_impl(uint64_t rootFolder, uint64_t count,
         // mutation silently missed -- re-run the whole arrange with per-move
         // verification, which re-reads live counts and self-corrects.
         if (fast) {
-            uint64_t verifyCount = wait_for_page_count(rootFolder, page, current);
-            if (verifyCount != current) {
+            uint64_t verifyCount = wait_for_page_count(rootFolder, page, a->counts[page]);
+            if (verifyCount != a->counts[page]) {
                 printf("[SBC:ARRANGE] page[%llu] batch verify mismatch "
                        "(expected %llu got %llu); re-running with per-move "
-                       "verification\n", page, current, verifyCount);
+                       "verification\n", page, a->counts[page], verifyCount);
                 return rebalance_impl(rootFolder, count, firstPageIcons,
                                       otherPageIcons, false);
             }
         }
 
         printf("[SBC:ARRANGE] page[%llu] icons %llu -> %llu target=%llu\n",
-               page, before, current == UINT64_MAX ? 0 : current, desired);
+               page, before, a->counts[page], desired);
     }
 
-    // The drain loop above pushes overflow onto page+1 but never processes the
-    // final page -- there is no page+1 to receive its overflow, and no API here
-    // to append a home-screen page. When a grid shrink leaves total capacity
-    // smaller than the icon count, the surplus piles onto the last page beyond
-    // what its grid can display; those icons land off-grid and disappear. That
-    // is the intermittent "missing app icon" bug -- a manual re-run only fixed
-    // it because SpringBoard's own relayout happened to redistribute them.
-    // Guarantee visibility instead: if the last page holds more icons than its
-    // grid shows, grow that page's grid (same columns, more rows) to fit them.
+    // The loop above never processes the final page -- there is no page+1 to
+    // receive its overflow, and no API here to append a home-screen page.
+    // arrange_make_room grows its grid before an icon is pushed into it; this
+    // covers a last page that already held more than its grid shows when the
+    // arrange started (a grid shrink doesn't drop icons, only an insert does).
     if (!failed && count > 0) {
         uint64_t lastPage  = count - 1;
         uint64_t lastModel = page_model_at(rootFolder, lastPage);
         uint64_t lastCount = icon_array_count_transient(lastModel);
-        uint64_t lastCap   = (uint64_t)(lastPage == 0 ? firstPageIcons : otherPageIcons);
+        uint64_t lastCap   = arrange_target(a, lastPage);
         if (!r_is_objc_ptr(lastModel) || lastCount == UINT64_MAX) {
             failed = true;
-        } else if (lastCount > lastCap &&
-                   r_responds(lastModel, "gridSize") &&
-                   r_responds(lastModel, "setGridSize:")) {
-            uint64_t grid = r_msg2(lastModel, "gridSize", 0, 0, 0, 0);
-            if (!r_last_call_ok()) return -1;
-            grid &= 0xffffffffULL;
-            uint64_t cols = grid & 0xffffULL;
-            if (cols == 0) cols = 4;
-            uint64_t rowsNeeded = (lastCount + cols - 1) / cols;
-            uint64_t newGrid = ((rowsNeeded & 0xffffULL) << 16) | (cols & 0xffffULL);
-            r_msg2(lastModel, "setGridSize:", newGrid, 0, 0, 0);
-            if (!r_last_call_ok()) return -1;
-            printf("[SBC:ARRANGE] last page[%llu] overflow %llu > cap %llu; grid grown to "
-                   "%llux%llu so no icon is left off-grid\n",
-                   lastPage, lastCount, lastCap, cols, rowsNeeded);
+        } else {
+            if (a->counts[lastPage] != UINT64_MAX && a->counts[lastPage] != lastCount) {
+                printf("[SBC:ARRANGE] last page[%llu] holds %llu icon(s), %llu expected after the moves into it\n",
+                       lastPage, lastCount, a->counts[lastPage]);
+                if (fast) {
+                    return rebalance_impl(rootFolder, count, firstPageIcons,
+                                          otherPageIcons, false);
+                }
+                failed = true;
+            }
+            if (lastCount > lastCap) {
+                uint64_t cells = model_grid_cells(lastModel, NULL);
+                if (cells != UINT64_MAX && cells < lastCount) {
+                    if (!grow_model_grid_to_fit(lastModel, lastCount, lastPage)) return -1;
+                    reset_page_view_cache(rootFolder);
+                    printf("[SBC:ARRANGE] last page[%llu] overflow %llu > cap %llu; grid grown "
+                           "so no icon is left off-grid\n", lastPage, lastCount, lastCap);
+                }
+            }
         }
     }
-    return failed ? -1 : moved;
+    return failed ? -1 : a->moved;
 }
 
 // ---- Remembered pages ------------------------------------------------------
@@ -1541,8 +1685,9 @@ static int rebalance_impl(uint64_t rootFolder, uint64_t count,
 // reinstalled or restored app, one added back from the App Library) lands in
 // the first free slot, and the next arrange used to push each page's LAST
 // icons forward -- the newcomers -- to the front of the next page, which is
-// rarely where they came from (Nov 2026 log: page[1] 28 icons, page[2] 22,
-// moved=3, and the user's page order changed). So the arrange remembers which
+// rarely where they came from (Nov 2026 log: page[1] 28 icons, moved=3, and
+// the user's page order changed; page[2] was read as 22 at the time but was
+// full -- see "Rebalance"). So the arrange remembers which
 // page every app ended on and sends icons in a page's free row (past its
 // target count) back to their remembered page while that page is short.
 // Icons inside the target count are never touched here, so an app the user
@@ -1613,8 +1758,10 @@ static void remember_page_layout(uint64_t rootFolder, uint64_t count)
            count, (unsigned long)apps);
 }
 
+// counts: the caller's fresh icon count per page (updated here as icons move).
 static int return_overflow_to_remembered_pages(uint64_t rootFolder, uint64_t count,
-                                               int firstPageIcons, int otherPageIcons)
+                                               int firstPageIcons, int otherPageIcons,
+                                               uint64_t *counts)
 {
     NSArray *remembered = [NSUserDefaults.standardUserDefaults arrayForKey:kSBCRememberedPagesKey];
     if (remembered.count == 0 || count == 0 || count > SBC_PAGE_VIEW_CACHE_MAX) return 0;
@@ -1629,12 +1776,6 @@ static int return_overflow_to_remembered_pages(uint64_t rootFolder, uint64_t cou
             }
         }];
     }];
-
-    uint64_t counts[SBC_PAGE_VIEW_CACHE_MAX];
-    for (uint64_t page = 0; page < count; page++) {
-        counts[page] = icon_array_count_transient(page_model_at(rootFolder, page));
-        if (counts[page] == UINT64_MAX) return 0;
-    }
 
     int moved = 0;
     for (uint64_t page = 0; page < count; page++) {
@@ -1672,14 +1813,206 @@ static int return_overflow_to_remembered_pages(uint64_t rootFolder, uint64_t cou
     return moved;
 }
 
+// ---- Dropped-icon check ----------------------------------------------------
+//
+// Safety net for the rebalance: no icon may be on a page before an arrange and
+// on none after it. The page lists are read before the first move and again
+// afterwards; an icon that fell out (see "Rebalance" above for the one known
+// way) is named in the log and put back on a page with room. Without this it
+// would stay invisible until the next respring.
+#define SBC_SNAPSHOT_MAX_ICONS 2048
+#define SBC_SNAPSHOT_PAGE_MAX  256
+
+typedef struct {
+    bool taken;
+    uint64_t pages;
+    // Immutable copies of each page's icon array, held until the check is
+    // done: they keep an icon alive that no page list holds any more.
+    uint64_t keepAlive[SBC_PAGE_VIEW_CACHE_MAX];
+    uint32_t start[SBC_PAGE_VIEW_CACHE_MAX + 1];
+    uint64_t icons[SBC_SNAPSHOT_MAX_ICONS];
+} SBCIconSnapshot;
+static SBCIconSnapshot gArrangeSnapshot;
+
+// The icon objects on a page, read from an immutable copy of its icon array.
+// -1 when the page can't be read completely. With keepAlive the copy is
+// handed to the caller (r_release it), otherwise it is released here.
+static int page_icon_pointers(uint64_t model, uint64_t *out, int cap, uint64_t *keepAlive)
+{
+    if (keepAlive) *keepAlive = 0;
+    if (!r_is_objc_ptr(model) || cap <= 0) return -1;
+    uint64_t icons = r_msg2_main(model, "icons", 0, 0, 0, 0);
+    if (!r_last_main_ok() || !r_is_objc_ptr(icons)) return -1;
+    uint64_t copy = r_msg2_main(icons, "copy", 0, 0, 0, 0);   // owned
+    if (!r_last_main_ok() || !r_is_objc_ptr(copy)) return -1;
+    int n = -1;
+    uint64_t count = r_msg2_main(copy, "count", 0, 0, 0, 0);
+    if (r_last_main_ok() && count <= (uint64_t)cap) {
+        n = count ? r_array_items_of_class(copy, 0, out, cap) : 0;
+        if (n < 0 || (uint64_t)n != count) n = -1;
+    }
+    if (n >= 0 && keepAlive) *keepAlive = copy;
+    else r_release(copy);
+    return n;
+}
+
+static void arrange_snapshot_release(void)
+{
+    SBCIconSnapshot *s = &gArrangeSnapshot;
+    for (uint64_t page = 0; page < SBC_PAGE_VIEW_CACHE_MAX; page++) {
+        if (s->keepAlive[page]) r_release(s->keepAlive[page]);
+        s->keepAlive[page] = 0;
+    }
+    s->taken = false;
+    s->pages = 0;
+}
+
+static void arrange_snapshot_take(uint64_t rootFolder, uint64_t count)
+{
+    SBCIconSnapshot *s = &gArrangeSnapshot;
+    arrange_snapshot_release();
+    if (count == 0 || count > SBC_PAGE_VIEW_CACHE_MAX) return;
+    uint32_t total = 0;
+    for (uint64_t page = 0; page < count; page++) {
+        s->start[page] = total;
+        int room = SBC_SNAPSHOT_MAX_ICONS - (int)total;
+        if (room > SBC_SNAPSHOT_PAGE_MAX) room = SBC_SNAPSHOT_PAGE_MAX;
+        int n = page_icon_pointers(page_model_at(rootFolder, page),
+                                   s->icons + total, room, &s->keepAlive[page]);
+        if (n < 0) {
+            printf("[SBC:ARRANGE] page[%llu] unreadable before the arrange; dropped-icon check off for this run\n",
+                   page);
+            arrange_snapshot_release();
+            return;
+        }
+        total += (uint32_t)n;
+    }
+    s->start[count] = total;
+    s->pages = count;
+    s->taken = true;
+}
+
+// Appends an icon that is on no page to the first page from `fromPage` on
+// with room below its target; the last page takes it regardless (its grid is
+// grown first). Verified by looking for the icon, not by count.
+static bool put_icon_back_on_a_page(uint64_t rootFolder, uint64_t count, uint64_t fromPage,
+                                    uint64_t icon, int firstPageIcons, int otherPageIcons,
+                                    uint64_t *landedPage)
+{
+    for (uint64_t page = fromPage; page < count; page++) {
+        bool last = page + 1 >= count;
+        uint64_t model = page_model_at(rootFolder, page);
+        uint64_t n = icon_array_count_transient(model);
+        if (n == UINT64_MAX) continue;
+        uint64_t target = (uint64_t)(page == 0 ? firstPageIcons : otherPageIcons);
+        if (!last && n >= target) continue;
+        uint64_t cells = model_grid_cells(model, NULL);
+        if (cells != UINT64_MAX && n >= cells) {
+            if (!last) continue;
+            bool grown = grow_model_grid_to_fit(model, n + 1, page);
+            reset_page_view_cache(rootFolder);
+            if (!grown) return false;
+            model = page_model_at(rootFolder, page);
+        }
+        if (!r_is_objc_ptr(model)) continue;
+        insert_icon_into_model(model, n, icon);
+        wait_for_page_count(rootFolder, page, n + 1);
+        int landed = model_contains_icon(page_model_at(rootFolder, page), icon);
+        if (landed == 1) {
+            if (landedPage) *landedPage = page;
+            return true;
+        }
+        // Unreadable: the insert may have run; a second one could duplicate it.
+        if (landed < 0) return false;
+    }
+    return false;
+}
+
+// Returns how many icons are still on no page afterwards.
+static int arrange_restore_dropped_icons(uint64_t rootFolder, uint64_t count,
+                                         int firstPageIcons, int otherPageIcons)
+{
+    SBCIconSnapshot *s = &gArrangeSnapshot;
+    if (!s->taken || count == 0 || count > SBC_PAGE_VIEW_CACHE_MAX) return 0;
+
+    NSMutableSet<NSNumber *> *present = [NSMutableSet set];
+    static uint64_t pageIcons[SBC_SNAPSHOT_PAGE_MAX];
+    for (uint64_t page = 0; page < count; page++) {
+        int n = page_icon_pointers(page_model_at(rootFolder, page),
+                                   pageIcons, SBC_SNAPSHOT_PAGE_MAX, NULL);
+        if (n < 0) {
+            printf("[SBC:ARRANGE] page[%llu] unreadable after the arrange; dropped-icon check skipped\n",
+                   page);
+            return 0;
+        }
+        for (int i = 0; i < n; i++) [present addObject:@(pageIcons[i])];
+    }
+
+    int restored = 0, missing = 0;
+    for (uint64_t from = 0; from < s->pages; from++) {
+        for (uint32_t i = s->start[from]; i < s->start[from + 1]; i++) {
+            uint64_t icon = s->icons[i];
+            if (!r_is_objc_ptr(icon) || [present containsObject:@(icon)]) continue;
+            // Confirm against every page before touching anything: putting
+            // back an icon that is still on a page would duplicate it.
+            int found = 0;
+            for (uint64_t page = 0; page < count && found == 0; page++) {
+                found = model_contains_icon(page_model_at(rootFolder, page), icon);
+            }
+            if (found != 0) continue;
+            NSString *bundleID = icon_bundle_id(icon);
+            const char *name = bundleID.length ? bundleID.UTF8String : "an icon that is not an app";
+            uint64_t landed = 0;
+            if (put_icon_back_on_a_page(rootFolder, count, from, icon,
+                                        firstPageIcons, otherPageIcons, &landed)) {
+                printf("[SBC:ARRANGE] %s fell off page[%llu] during the arrange; put back on page[%llu]\n",
+                       name, from, landed);
+                restored++;
+            } else {
+                printf("[SBC:ARRANGE] %s fell off page[%llu] during the arrange and could not be put back; "
+                       "it returns after a respring\n", name, from);
+                missing++;
+            }
+        }
+    }
+    if (restored || missing) {
+        printf("[SBC:ARRANGE] dropped-icon check: %d put back, %d still missing\n", restored, missing);
+    }
+    return missing;
+}
+
 static int rebalance_page_models(uint64_t rootFolder, uint64_t count,
                                  int firstPageIcons, int otherPageIcons)
 {
     reset_page_view_cache(rootFolder);
-    int returned = return_overflow_to_remembered_pages(rootFolder, count,
-                                                       firstPageIcons, otherPageIcons);
+    if (count > SBC_PAGE_VIEW_CACHE_MAX) count = SBC_PAGE_VIEW_CACHE_MAX;
+
+    // One count pass serves both the remembered-page step and the decision
+    // whether anything will move at all. A run that finds every page on its
+    // target moves nothing and skips the icon snapshot.
+    uint64_t counts[SBC_PAGE_VIEW_CACHE_MAX];
+    bool countsOK = true, balanced = true;
+    for (uint64_t page = 0; page < count; page++) {
+        counts[page] = icon_array_count_transient(page_model_at(rootFolder, page));
+        if (counts[page] == UINT64_MAX) {
+            countsOK = false;
+            break;
+        }
+        uint64_t target = (uint64_t)(page == 0 ? firstPageIcons : otherPageIcons);
+        if (page + 1 < count && counts[page] != target) balanced = false;
+    }
+    if (!countsOK || !balanced) arrange_snapshot_take(rootFolder, count);
+
+    int returned = countsOK
+        ? return_overflow_to_remembered_pages(rootFolder, count, firstPageIcons,
+                                              otherPageIcons, counts)
+        : 0;
     int moved = rebalance_impl(rootFolder, count, firstPageIcons, otherPageIcons, true);
+    int missing = arrange_restore_dropped_icons(rootFolder, count,
+                                                firstPageIcons, otherPageIcons);
+    arrange_snapshot_release();
     if (moved < 0) return moved;
+    if (missing > 0) return -1;
     remember_page_layout(rootFolder, count);
     return moved + returned;
 }
