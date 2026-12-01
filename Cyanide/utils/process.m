@@ -1702,9 +1702,7 @@ static bool pm_calibrate_thread_recount(uint64_t th, uint32_t scanLen) {
             return false;
         }
         uint64_t P = kread64(th + off);
-        if ((P & 0xF) != 0) continue;
-        uint64_t band32 = P >> 32;
-        if (band32 < 0xFFFFFFC0 || band32 > 0xFFFFFFEF) continue;   // kernel heap
+        if (!is_kheap_candidate(P)) continue;
         uint32_t cap = pm_scan_cap(P, 0x400);
         if (cap < 0x30) continue;
         if (ksafe_available() && !kaddr_is_mapped(P, MIN(cap, 0x200U))) continue;
