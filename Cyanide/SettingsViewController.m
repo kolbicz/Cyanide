@@ -1461,6 +1461,39 @@ static uint64_t settings_boot_time_seconds(void)
     return (uint64_t)bootTime.tv_sec;
 }
 
+static NSString *settings_persisted_applied_boot_session_key(NSString *key)
+{
+    return [@"CyanideAppliedBootSession." stringByAppendingString:key ?: @""];
+}
+
+// One UUID per boot. kern.boottime alone is not stable: XNU moves it whenever
+// the wall clock is stepped (network/cell time sync), so an exact compare
+// threw away markers on the same boot.
+static NSString *settings_boot_session_uuid(void)
+{
+    char buf[64] = {0};
+    size_t size = sizeof(buf) - 1;
+    if (sysctlbyname("kern.bootsessionuuid", buf, &size, NULL, 0) != 0 || buf[0] == 0) return nil;
+    return [NSString stringWithUTF8String:buf];
+}
+
+// Same boot as when the marker was written. Prefers the boot session UUID;
+// markers from older builds only have the boot time, compared with slack.
+static BOOL settings_persisted_applied_same_boot(NSUserDefaults *d, NSString *key)
+{
+    NSString *storedSession = [d stringForKey:settings_persisted_applied_boot_session_key(key)];
+    NSString *currentSession = settings_boot_session_uuid();
+    if (storedSession.length && currentSession.length) {
+        return [storedSession isEqualToString:currentSession];
+    }
+    id storedBoot = [d objectForKey:settings_persisted_applied_boot_key(key)];
+    uint64_t stored = [storedBoot unsignedLongLongValue];
+    uint64_t current = settings_boot_time_seconds();
+    if (stored == 0 || current == 0) return stored == current;
+    uint64_t delta = stored > current ? stored - current : current - stored;
+    return delta <= 120;   // clock steps are seconds; reboots are far apart
+}
+
 static NSString *settings_persisted_applied_bool_key(NSString *key)
 {
     return [@"CyanideApplied." stringByAppendingString:key ?: @""];
@@ -1479,15 +1512,23 @@ static void settings_set_persisted_applied(NSString *key, BOOL applied)
     NSString *appliedKey = settings_persisted_applied_bool_key(key);
     NSString *pidKey = settings_persisted_applied_pid_key(key);
     NSString *bootKey = settings_persisted_applied_boot_key(key);
+    NSString *sessionKey = settings_persisted_applied_boot_session_key(key);
     if (applied) {
-        int pid = remote_call_current_pid();
+        // Only a SpringBoard session's pid identifies the SpringBoard the
+        // patch lives in; the global channel may point at thermalmonitord,
+        // CarPlay or another target. Otherwise keep the pid stored before.
+        int pid = g_springboard_rc_ready ? remote_call_current_pid() : 0;
         [d setBool:YES forKey:appliedKey];
         if (pid > 0) [d setInteger:pid forKey:pidKey];
         [d setObject:@(settings_boot_time_seconds()) forKey:bootKey];
+        NSString *session = settings_boot_session_uuid();
+        if (session.length) [d setObject:session forKey:sessionKey];
+        else [d removeObjectForKey:sessionKey];
     } else {
         [d removeObjectForKey:appliedKey];
         [d removeObjectForKey:pidKey];
         [d removeObjectForKey:bootKey];
+        [d removeObjectForKey:sessionKey];
     }
     [d synchronize];
 }
@@ -1506,9 +1547,14 @@ static BOOL settings_persisted_applied(NSString *key)
     // If a SpringBoard RemoteCall session is open, validate the marker against
     // that SpringBoard pid. If no session is open yet, trust the persisted
     // marker; explicit Clean Up / Respring / disabling the tweak clears it.
+    // The global RemoteCall channel is not always SpringBoard (Powercuff,
+    // CarPlay and other targets switch it): comparing against a non-SpringBoard
+    // pid dropped every marker.
     NSInteger storedPid = [d integerForKey:settings_persisted_applied_pid_key(key)];
-    int currentPid = remote_call_current_pid();
+    int currentPid = g_springboard_rc_ready ? remote_call_current_pid() : 0;
     if (storedPid > 0 && currentPid > 0 && storedPid != currentPid) {
+        printf("[SETTINGS] %s marker dropped: SpringBoard pid %ld -> %d\n",
+               key.UTF8String, (long)storedPid, currentPid);
         settings_set_persisted_applied(key, NO);
         return NO;
     }
@@ -1516,11 +1562,12 @@ static BOOL settings_persisted_applied(NSString *key)
         // Applied to a SpringBoard that has since exited (respring, reboot)
         // means gone. Without a session, kill(pid, 0) still tells an exited
         // process (ESRCH) from one the sandbox won't signal (EPERM).
-        id storedBoot = [d objectForKey:settings_persisted_applied_boot_key(key)];
-        BOOL gone = storedPid <= 0 ||
-                    [storedBoot unsignedLongLongValue] != settings_boot_time_seconds() ||
-                    (currentPid <= 0 && kill((pid_t)storedPid, 0) != 0 && errno == ESRCH);
-        if (gone) {
+        const char *why = NULL;
+        if (storedPid <= 0) why = "no SpringBoard pid";
+        else if (!settings_persisted_applied_same_boot(d, key)) why = "different boot";
+        else if (currentPid <= 0 && kill((pid_t)storedPid, 0) != 0 && errno == ESRCH) why = "SpringBoard exited";
+        if (why) {
+            printf("[SETTINGS] %s marker dropped: %s\n", key.UTF8String, why);
             settings_set_persisted_applied(key, NO);
             return NO;
         }
