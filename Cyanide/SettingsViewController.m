@@ -1444,7 +1444,6 @@ static BOOL settings_key_persists_applied_state(NSString *key)
 {
     return [key isEqualToString:kSettingsQuickLoaderEnabled] ||
            [key isEqualToString:kSettingsRepoTweaksEnabled] ||
-           [key isEqualToString:kSettingsCarPlayWithoutSiriEnabled] ||
            settings_key_is_springboard_oneshot(key);
 }
 
@@ -1539,11 +1538,6 @@ static BOOL settings_persisted_applied(NSString *key)
 
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     if (![d boolForKey:settings_persisted_applied_bool_key(key)]) return NO;
-    // CarPlay without Siri: "applied" means the package went through the
-    // queue once; the lift itself is per car connection (button, Shortcut,
-    // link). Not tied to any process, so the pid/boot checks don't apply.
-    if ([key isEqualToString:kSettingsCarPlayWithoutSiriEnabled]) return YES;
-
     // If a SpringBoard RemoteCall session is open, validate the marker against
     // that SpringBoard pid. If no session is open yet, trust the persisted
     // marker; explicit Clean Up / Respring / disabling the tweak clears it.
@@ -1650,9 +1644,6 @@ static NSArray<NSString *> *settings_applied_enabled_keys(void)
     [candidates unionSet:settings_springboard_oneshot_keys()];
     [candidates addObject:kSettingsQuickLoaderEnabled];
     [candidates addObject:kSettingsRepoTweaksEnabled];
-    // Re-applied like the rest: lifts the lock-out if a car is connected,
-    // otherwise it just counts as applied again.
-    [candidates addObject:kSettingsCarPlayWithoutSiriEnabled];
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSMutableArray<NSString *> *out = [NSMutableArray array];
     for (NSString *key in candidates) {
@@ -4609,10 +4600,6 @@ void settings_carplay_unlock_async(SettingsProgressBlock progress,
         if (!ok) log_user("[CARPLAY] %s\n", message.UTF8String);
         dispatch_async(dispatch_get_main_queue(), ^{ if (completion) completion(ok, message ?: @""); });
     };
-    if (![NSUserDefaults.standardUserDefaults boolForKey:kSettingsCarPlayWithoutSiriEnabled]) {
-        finish(NO, @"Turn on CarPlay without Siri in Cyanide's Packages first.");
-        return;
-    }
     if (!settings_device_supported()) {
         finish(NO, settings_unsupported_message());
         return;
@@ -9714,18 +9701,12 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             // Removed after it was applied: put thermalmonitord back to "off".
             BOOL resetPowercuff = !runPowercuff && ![d boolForKey:kSettingsPowercuffEnabled] &&
                                   [d stringForKey:kSettingsPowercuffAppliedLevel].length > 0;
-            // CarPlay without Siri: patches the running CarPlay process (it
-            // starts for each connection), so it's applied on every run.
-            // A full Run, or a run scoped to it (the CarPlay button and
-            // Shortcuts action). Other pending runs (the installer queue)
-            // leave it out: switching to CarPlay forces a SpringBoard refresh.
-            // A queue run includes it only while its activation is pending
-            // (just added to the queue); the button and link run it scoped.
+            // CarPlay without Siri is a manual tool: it patches the running
+            // CarPlay process (it starts for each connection) only in a run
+            // scoped to it (Settings button, Control Center, Shortcuts, link).
+            // Full Runs and the installer queue leave it out.
             NSSet<NSString *> *carPlayOnlyKeys = pendingOnly ? settings_run_only_keys() : nil;
-            BOOL runCarPlaySiri = [d boolForKey:kSettingsCarPlayWithoutSiriEnabled] &&
-                                  (!pendingOnly ||
-                                   (carPlayOnlyKeys ? [carPlayOnlyKeys containsObject:kSettingsCarPlayWithoutSiriEnabled]
-                                                    : settings_tweak_needs_apply(kSettingsCarPlayWithoutSiriEnabled)));
+            BOOL runCarPlaySiri = [carPlayOnlyKeys containsObject:kSettingsCarPlayWithoutSiriEnabled];
             BOOL forceSpringBoardRefresh = (runPowercuff || runCarPlaySiri) &&
                                            settings_has_persistent_springboard_remote_call_user();
             BOOL springBoardPendingOnly = pendingOnly && !forceSpringBoardRefresh;
@@ -9918,10 +9899,8 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                 // Nothing to patch: keep the SpringBoard channel as it is.
                 settings_progress(&step, total, "CarPlay not connected");
                 g_carplay_last_result = (int)CarPlaySiriNotConnected;
-                // The package is active; the lift happens per connection.
-                settings_mark_tweak_applied(kSettingsCarPlayWithoutSiriEnabled, YES);
-                log_user("[CARPLAY] CarPlay isn't connected. CarPlay without Siri is active: use the CarPlay "
-                         "button in Control Center (or the Shortcut) while the car shows \"CarPlay Not Available\".\n");
+                log_user("[CARPLAY] CarPlay isn't connected. Lift the lock-out while the car shows "
+                         "\"CarPlay Not Available\".\n");
             } else if (runCarPlaySiri) {
                 settings_progress(&step, total, "Lifting the CarPlay Siri lock-out");
                 if (g_springboard_rc_ready || settings_any_registered_live_loop_running()) {
@@ -9934,11 +9913,6 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                     settings_destroy_springboard_remote_call_locked_internal("switching to CarPlay", NO);
                     CarPlaySiriResult result = carplaysiri_apply();
                     g_carplay_last_result = (int)result;
-                    // "Applied" = the package is active; the lift itself is per
-                    // connection. A failure stays pending so the queue retries.
-                    settings_mark_tweak_applied(kSettingsCarPlayWithoutSiriEnabled,
-                                                result == CarPlaySiriApplied ||
-                                                result == CarPlaySiriNotConnected);
                     if (result == CarPlaySiriApplied) {
                         log_user("[OK] CarPlay lock-out lifted.\n");
                     } else if (result != CarPlaySiriNotConnected) {
@@ -14518,6 +14492,13 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
     ];
 }
 
+- (NSArray<NSDictionary *> *)carPlayRows
+{
+    return @[
+        @{ @"kind": @"button", @"title": @"Lift CarPlay Lock-out", @"action": @"carplay-lift" },
+    ];
+}
+
 - (NSArray<NSDictionary *> *)supervisionRows
 {
     return @[
@@ -15235,6 +15216,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         case SectionSnowBoardLite: return self.snowboardLiteRows;
         case SectionPasscodeTheme: return self.passcodeThemeRows;
         case SectionSupervision: return self.supervisionRows;
+        case SectionCarPlay: return self.carPlayRows;
         case SectionLiveWP: return self.liveWPRows;
         case SectionQuickLoader: return self.quickLoaderRows;
         case SectionRepoTweaks: return self.repoTweaksRows;
@@ -15296,6 +15278,7 @@ UIViewController *settings_make_daemons_viewer(void)
     return @[
         @{ @"title": @"OTA Updates",       @"icon": @"icloud.slash.fill",    @"color": [UIColor systemGrayColor],   @"section": @(SectionOTA) },
         @{ @"title": @"Supervision",       @"icon": @"building.2.fill",      @"color": [UIColor systemIndigoColor], @"section": @(SectionSupervision) },
+        @{ @"title": @"CarPlay without Siri", @"icon": @"car.fill",           @"color": [UIColor systemGreenColor],  @"section": @(SectionCarPlay) },
         @{ @"title": @"Watch Pairing",     @"icon": @"applewatch.radiowaves.left.and.right", @"color": [UIColor systemPurpleColor], @"section": @(SectionNanoRegistry) },
         // Process Viewer: shipped in 1.7.0 after the rounds 23–42 stability work
         // (launchd-hijack ABBA avoidance, tro-dance helper liveness, safe-detach
@@ -15498,6 +15481,14 @@ UIViewController *settings_make_daemons_viewer(void)
                 (long)major];
         }
         return @"Adds extra padding and per-icon scaling on top of the stock home/dock layout. Defaults are zero padding and 100% scale (no change). Toggle Enable on and hit Run to apply; values aren't persisted across respring.";
+    }
+    if (s == SectionCarPlay) {
+        return @"Lifts CarPlay's \"enable Siri\" lock-out while Siri stays off. "
+               @"CarPlay restarts with every connection, so this is a one-time action per connection: "
+               @"tap it while the car is connected and shows \"CarPlay Not Available\". "
+               @"The CarPlay button in Control Center, the Shortcuts action (e.g. a \"When CarPlay "
+               @"connects\" automation) and cyanide://carplay do the same. Nothing is installed or kept "
+               @"applied. Needs kernel access from an earlier Run.";
     }
     if (s == SectionSupervision) {
         return @"Marks the device as supervised, with \"" @SUPERVISION_ORGANIZATION_NAME @"\" as the organization, so "
@@ -18967,6 +18958,23 @@ void cyanide_present_contact(UIViewController *host)
 // Supervision page: Activate / Deactivate write the flag right away; Read
 // shows the current state. Kernel access only (no SpringBoard), live or
 // parked; a full exploit run only after the user agreed to it.
+// Lift CarPlay Lock-out: the same one-time lift as the Control Center
+// button, with the result shown in an alert.
+- (void)runCarPlayLift
+{
+    if (!settings_device_supported()) return;
+    __weak typeof(self) weakSelf = self;
+    settings_carplay_unlock_async(nil, ^(BOOL ok, NSString *message) {
+        typeof(self) me = weakSelf;
+        if (!me) return;
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"CarPlay without Siri"
+                                                                    message:message
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        settings_present_controller(ac, me);
+    });
+}
+
 - (void)runSupervisionAction:(NSString *)action
 {
     if (!settings_device_supported()) return;
@@ -19790,6 +19798,11 @@ void cyanide_present_contact(UIViewController *host)
         } else {
             settings_run_ota_action(indexPath.row == 0);
         }
+        return;
+    }
+
+    if (indexPath.section == SectionCarPlay) {
+        [self runCarPlayLift];
         return;
     }
 

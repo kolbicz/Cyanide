@@ -231,12 +231,6 @@ static BOOL PackageRepoScriptRequiresNativeBridge(NSString *rawScript)
             if (self.enabledKey) {
                 [d setBool:installed forKey:self.enabledKey];
                 [d synchronize];
-                // CarPlay without Siri patches nothing that lasts (CarPlay
-                // restarts per connection), so removing it just forgets its
-                // activation; adding it again goes through the queue once.
-                if (!installed && [self.enabledKey isEqualToString:kSettingsCarPlayWithoutSiriEnabled]) {
-                    settings_mark_tweak_needs_apply(self.enabledKey);
-                }
             }
             return YES;
         case PackageInstallKindNanoRegistry:

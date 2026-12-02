@@ -39,6 +39,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     SectionPasscodeTheme,
     SectionFloatingDock,
     SectionSupervision,
+    SectionCarPlay,
     SectionCount,
 };
 

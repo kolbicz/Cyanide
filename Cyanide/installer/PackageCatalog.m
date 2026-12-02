@@ -128,6 +128,7 @@ static const NSInteger kSecRepoTweaks       = SectionRepoTweaks;
 static const NSInteger kSecLockScreenDuration = SectionLockScreenDuration;
 static const NSInteger kSecPasscodeTheme    = SectionPasscodeTheme;
 static const NSInteger kSecOTA              = SectionOTA;
+static const NSInteger kSecCarPlay          = SectionCarPlay;
 
 + (NSArray<Package *> *)allPackages
 {
@@ -218,17 +219,21 @@ static const NSInteger kSecOTA              = SectionOTA;
                                           isNew:NO];
         powercuff.settingsSection = kSecPowercuff;
 
+        // Manual tool (DirectTool), like OTA Updates: nothing to install or
+        // keep applied. The CarPlay process starts for every connection, so
+        // the lift is a one-time action per connection.
         Package *carPlayWithoutSiri = [[Package alloc] initWithIdentifier:@"com.darksword.carplay-without-siri"
                                            name:@"CarPlay without Siri"
                                shortDescription:@"Use CarPlay while Siri is turned off"
-                                longDescription:@"Since iOS 18, CarPlay shows \"CarPlay Not Available — To use CarPlay, enable Siri\" while Siri is off. That screen is drawn by the iPhone itself; this lifts it, and Siri stays off.\n\nCarPlay restarts with every connection, so it's applied per connection: with the \"CarPlay\" Control Center button, the \"CarPlay without Siri\" Shortcuts action (e.g. in a \"When CarPlay connects\" automation, set to run immediately), a cyanide://carplay link, or Run while the car is connected. It needs kernel access from an earlier Run; without a car connected it does nothing.\n\nThe car's voice button does nothing while Siri is off. Not tested in many cars yet: if it doesn't work, send the Log right after applying."
+                                longDescription:@"Since iOS 18, CarPlay shows \"CarPlay Not Available — To use CarPlay, enable Siri\" while Siri is off. That screen is drawn by the iPhone itself; this lifts it, and Siri stays off.\n\nThis is a manual tool, not a queued package. CarPlay restarts with every connection, so the lift is done once per connection, while the car is connected: tap Lift CarPlay Lock-out under Open Controls, use the \"CarPlay\" Control Center button, the \"CarPlay without Siri\" Shortcuts action (e.g. in a \"When CarPlay connects\" automation, set to run immediately), or a cyanide://carplay link. It needs kernel access from an earlier Run; without a car connected it does nothing.\n\nThe car's voice button does nothing while Siri is off. Not tested in many cars yet: if it doesn't work, send the Log right after applying."
                                         version:version
                                          author:@"kolbicz"
                                        category:@"System"
                                      symbolName:@"car.fill"
-                                           kind:PackageInstallKindToggle
-                                     enabledKey:kSettingsCarPlayWithoutSiriEnabled
+                                           kind:PackageInstallKindDirectTool
+                                     enabledKey:nil
                                           isNew:YES];
+        carPlayWithoutSiri.settingsSection = kSecCarPlay;
 
         Package *axon = [[Package alloc] initWithIdentifier:@"com.darksword.axonlite"
                                            name:@"Axon Lite"
