@@ -42,7 +42,9 @@
 #define AC_EXIT_NOTIFICATION "SBApplicationDidExitNotification"
 
 // Saved across Cyanide launches; only valid for the same SpringBoard (pid)
-// in the same boot, since the pointers live in that process.
+// in the same boot, since the pointers live in that process. The boot is
+// identified by kern.bootsessionuuid: kern.boottime moves when the clock is
+// stepped, which made the state look stale and left observers unremovable.
 static NSString *const kACStateKey = @"CyanideSwitcherAutoCloseObservers";
 
 // The switcher's owner and its delete-by-bundle selector, newest first
@@ -62,6 +64,30 @@ static uint64_t ac_boot_time(void)
     size_t size = sizeof(bootTime);
     if (sysctlbyname("kern.boottime", &bootTime, &size, NULL, 0) != 0) return 0;
     return (uint64_t)bootTime.tv_sec;
+}
+
+static NSString *ac_boot_session(void)
+{
+    char buf[64] = {0};
+    size_t size = sizeof(buf) - 1;
+    if (sysctlbyname("kern.bootsessionuuid", buf, &size, NULL, 0) != 0 || buf[0] == 0) return nil;
+    return [NSString stringWithUTF8String:buf];
+}
+
+// Same boot as when `saved` was written. Prefers the boot session UUID;
+// state from older builds only has the boot time, compared with slack.
+static bool ac_same_boot(NSDictionary *saved)
+{
+    NSString *stored = saved[@"session"];
+    NSString *current = ac_boot_session();
+    if ([stored isKindOfClass:NSString.class] && stored.length && current.length) {
+        return [stored isEqualToString:current];
+    }
+    uint64_t storedBoot = [saved[@"boot"] unsignedLongLongValue];
+    uint64_t currentBoot = ac_boot_time();
+    if (storedBoot == 0 || currentBoot == 0) return storedBoot == currentBoot;
+    uint64_t delta = storedBoot > currentBoot ? storedBoot - currentBoot : currentBoot - storedBoot;
+    return delta <= 120;   // clock steps are seconds; reboots are far apart
 }
 
 static uint64_t ac_springboard_pid(void)
@@ -153,8 +179,7 @@ static NSDictionary *ac_saved_state(uint64_t pid)
 {
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:kACStateKey];
     if (!saved) return nil;
-    if ([saved[@"boot"] unsignedLongLongValue] != ac_boot_time() ||
-        [saved[@"pid"] unsignedLongLongValue] != pid) {
+    if (!ac_same_boot(saved) || [saved[@"pid"] unsignedLongLongValue] != pid) {
         // Another SpringBoard: its observers died with it.
         [NSUserDefaults.standardUserDefaults removeObjectForKey:kACStateKey];
         return nil;
@@ -190,8 +215,7 @@ static void ac_remove_probe_leftover(uint64_t pid)
     NSDictionary *probe = [NSUserDefaults.standardUserDefaults dictionaryForKey:key];
     if (!probe) return;
     [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
-    if ([probe[@"boot"] unsignedLongLongValue] != ac_boot_time() ||
-        [probe[@"pid"] unsignedLongLongValue] != pid) return;
+    if (!ac_same_boot(probe) || [probe[@"pid"] unsignedLongLongValue] != pid) return;
     uint64_t center = ac_center();
     NSDictionary<NSString *, NSNumber *> *arrays = probe[@"arrays"];
     for (NSString *bundleID in arrays) {
@@ -250,11 +274,12 @@ bool autoclose_apply_in_session(NSArray<NSString *> *bundleIDs)
     }
     r_release(name);
     if (observers.count == 0) return false;
-    [NSUserDefaults.standardUserDefaults setObject:@{
-        @"boot": @(ac_boot_time()),
-        @"pid": @(pid),
-        @"observers": observers,
-    } forKey:kACStateKey];
+    NSMutableDictionary *state = [NSMutableDictionary dictionary];
+    state[@"boot"] = @(ac_boot_time());
+    state[@"session"] = ac_boot_session();   // nil-safe: key omitted if unavailable
+    state[@"pid"] = @(pid);
+    state[@"observers"] = observers;
+    [NSUserDefaults.standardUserDefaults setObject:state forKey:kACStateKey];
     return true;
 }
 
