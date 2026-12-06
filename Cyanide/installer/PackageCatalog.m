@@ -129,6 +129,7 @@ static const NSInteger kSecLockScreenDuration = SectionLockScreenDuration;
 static const NSInteger kSecPasscodeTheme    = SectionPasscodeTheme;
 static const NSInteger kSecOTA              = SectionOTA;
 static const NSInteger kSecCarPlay          = SectionCarPlay;
+static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
 
 + (NSArray<Package *> *)allPackages
 {
@@ -398,6 +399,19 @@ static const NSInteger kSecCarPlay          = SectionCarPlay;
                                      enabledKey:kSettingsLockedPreviewsEnabled
                                           isNew:YES];
 
+        Package *autoClose = [[Package alloc] initWithIdentifier:@"com.darksword.switcher-autoclose"
+                                           name:@"Auto-Close Switcher Cards"
+                               shortDescription:@"Remove a helper app's switcher card when it quits"
+                                longDescription:@"Some helper apps only open another app and quit, for example a push receiver that opens a chat. iOS still keeps an empty App Switcher card for them after every use. With this on, SpringBoard removes the card of the listed apps as soon as they quit, as if you had swiped it away.\n\nThe list of bundle IDs is in the tweak's settings. Applied in memory: a respring undoes it until the next Cyanide run."
+                                        version:version
+                                         author:@"kolbicz"
+                                       category:@"SpringBoard"
+                                     symbolName:@"rectangle.stack.badge.minus"
+                                           kind:PackageInstallKindToggle
+                                     enabledKey:kSettingsSwitcherAutoCloseEnabled
+                                          isNew:YES];
+        autoClose.settingsSection = kSecSwitcherAutoClose;
+
         Package *quickLoader = [[Package alloc] initWithIdentifier:@"com.darksword.quickloader"
                                            name:@"QuickLoader"
                                shortDescription:@"Executes custom .js code"
@@ -634,6 +648,7 @@ static const NSInteger kSecCarPlay          = SectionCarPlay;
             appSwitcherGrid,
             floatingDock,
             lockedPreviews,
+            autoClose,
             carPlayWithoutSiri,
             quickLoader,
         ];

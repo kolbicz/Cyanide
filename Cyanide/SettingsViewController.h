@@ -40,6 +40,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     SectionFloatingDock,
     SectionSupervision,
     SectionCarPlay,
+    SectionSwitcherAutoClose,
     SectionCount,
 };
 
@@ -139,6 +140,8 @@ extern NSString * const kSettingsAxonLiteEnabled;
 extern NSString * const kSettingsAppSwitcherGridEnabled;
 extern NSString * const kSettingsFloatingDockEnabled;
 extern NSString * const kSettingsLockedPreviewsEnabled;
+extern NSString * const kSettingsSwitcherAutoCloseEnabled;
+extern NSString * const kSettingsSwitcherAutoCloseBundles;
 // Launch Options: Installer toggles apply at once when kernel access is saved.
 extern NSString * const kSettingsInstallRightAway;
 extern NSString * const kSettingsFastLockXLiteEnabled;

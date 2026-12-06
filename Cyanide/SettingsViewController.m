@@ -48,6 +48,7 @@
 #import "tweaks/appswitchergrid.h"
 #import "tweaks/floatingdock.h"
 #import "tweaks/locked_previews.h"
+#import "tweaks/switcher_autoclose.h"
 #import "tweaks/hide_home_bar.h"
 #import "tweaks/QuickLoader.h"
 #import "tweaks/RepoTweaks.h"
@@ -598,6 +599,8 @@ NSString * const kSettingsAxonLiteEnabled = @"AxonLiteEnabled";
 NSString * const kSettingsAppSwitcherGridEnabled = @"AppSwitcherGridEnabled";
 NSString * const kSettingsFloatingDockEnabled = @"FloatingDockEnabled";
 NSString * const kSettingsLockedPreviewsEnabled = @"LockedPreviewsEnabled";
+NSString * const kSettingsSwitcherAutoCloseEnabled = @"SwitcherAutoCloseEnabled";
+NSString * const kSettingsSwitcherAutoCloseBundles = @"SwitcherAutoCloseBundles";
 NSString * const kSettingsInstallRightAway = @"InstallRightAway";
 NSString * const kSettingsFastLockXLiteEnabled = @"FastLockXLiteEnabled";
 static NSString * const kSettingsFastLockXLiteBlockMusic = @"FastLockXLiteBlockMusic";
@@ -974,6 +977,27 @@ static bool settings_stop_lockedpreviews_registered(BOOL springboardWillDie)
     return lockedpreviews_stop_in_session();
 }
 
+static bool settings_stop_autoclose_registered(BOOL springboardWillDie)
+{
+    if (springboardWillDie) {
+        autoclose_forget_remote_state();
+        return false;
+    }
+    return autoclose_stop_in_session();
+}
+
+// Bundle IDs from the setting: separated by commas, spaces or new lines.
+static NSArray<NSString *> *settings_autoclose_bundles(NSUserDefaults *d)
+{
+    NSString *raw = [d stringForKey:kSettingsSwitcherAutoCloseBundles] ?: @"";
+    NSCharacterSet *seps = [NSCharacterSet characterSetWithCharactersInString:@", ;\n\t"];
+    NSMutableOrderedSet<NSString *> *ids = [NSMutableOrderedSet orderedSet];
+    for (NSString *part in [raw componentsSeparatedByCharactersInSet:seps]) {
+        if (part.length) [ids addObject:part];
+    }
+    return ids.array;
+}
+
 static bool settings_stop_gravitylite_registered(BOOL springboardWillDie)
 {
     (void)springboardWillDie;
@@ -1091,6 +1115,8 @@ static void settings_each_springboard_cleanup_entry(void (^block)(const Settings
         // BOTH NO: a one-time method swap plus settings the notification
         // server saves itself; nothing needs the session kept open.
         { kSettingsLockedPreviewsEnabled, "Locked App Previews", NULL, settings_stop_lockedpreviews_registered, lockedpreviews_forget_remote_state, NULL, NO, NO },
+        // BOTH NO: an observer that lives in SpringBoard on its own.
+        { kSettingsSwitcherAutoCloseEnabled, "Auto-Close Switcher Cards", NULL, settings_stop_autoclose_registered, autoclose_forget_remote_state, NULL, NO, NO },
         { kSettingsGravityLiteEnabled, "Gravity Lite", settings_request_gravitylite_stop, settings_stop_gravitylite_registered, gravitylite_forget_remote_state, NULL, YES, YES },
         { kSettingsThemerEnabled, "Themer", settings_request_themer_stop, settings_stop_themer_registered, themer_forget_remote_state, settings_themer_running, YES, YES },
         { kSettingsSnowBoardLiteEnabled, "SnowBoard Lite", NULL, settings_stop_themer_registered, themer_forget_remote_state, NULL, YES, YES },
@@ -1423,6 +1449,7 @@ static NSSet<NSString *> *settings_springboard_oneshot_keys(void)
             kSettingsSBToolsWithTweaks,
             kSettingsFloatingDockEnabled,
             kSettingsLockedPreviewsEnabled,
+            kSettingsSwitcherAutoCloseEnabled,
             kSettingsDSDisableAppLibrary,
             kSettingsDSDisableIconFlyIn,
             kSettingsDSHideNewAppDots,
@@ -8330,6 +8357,11 @@ static BOOL settings_key_is_lockedpreviews(NSString *key)
     return [key isEqualToString:kSettingsLockedPreviewsEnabled];
 }
 
+static BOOL settings_key_is_autoclose(NSString *key)
+{
+    return [key isEqualToString:kSettingsSwitcherAutoCloseEnabled];
+}
+
 static BOOL settings_key_is_gravitylite(NSString *key)
 {
     return [key isEqualToString:kSettingsGravityLiteEnabled] ||
@@ -8943,6 +8975,36 @@ static void settings_schedule_live_apply_for_key(NSString *key)
         return;
     }
 
+    if (settings_key_is_autoclose(key)) {
+        if ([d boolForKey:kSettingsSwitcherAutoCloseEnabled] && g_springboard_rc_ready) {
+            dispatch_async(dispatch_get_global_queue(0, 0), ^{
+                @synchronized (settings_rc_lock()) {
+                    if (settings_cleanup_in_progress() ||
+                        ![d boolForKey:kSettingsSwitcherAutoCloseEnabled] ||
+                        !g_springboard_rc_ready) return;
+                    bool ok = autoclose_apply_in_session(settings_autoclose_bundles(d));
+                    settings_mark_tweak_applied(kSettingsSwitcherAutoCloseEnabled,
+                                                ok && [d boolForKey:kSettingsSwitcherAutoCloseEnabled]);
+                    printf("[SETTINGS] live Auto-Close Switcher Cards apply result=%d\n", ok);
+                }
+                settings_notify_package_queue_changed_async();
+            });
+        } else if (![d boolForKey:kSettingsSwitcherAutoCloseEnabled]) {
+            settings_mark_tweak_applied(kSettingsSwitcherAutoCloseEnabled, NO);
+            settings_notify_package_queue_changed_async();
+            if (g_springboard_rc_ready) {
+                dispatch_async(dispatch_get_global_queue(0, 0), ^{
+                    @synchronized (settings_rc_lock()) {
+                        if (g_springboard_rc_ready) autoclose_stop_in_session();
+                    }
+                });
+            } else {
+                autoclose_forget_remote_state();
+            }
+        }
+        return;
+    }
+
     if (settings_key_is_lockedpreviews(key)) {
         if ([d boolForKey:kSettingsLockedPreviewsEnabled] && g_springboard_rc_ready) {
             dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -9500,6 +9562,8 @@ void settings_register_defaults(void)
         kSettingsAppSwitcherGridEnabled: @NO,
         kSettingsFloatingDockEnabled: @NO,
         kSettingsLockedPreviewsEnabled: @NO,
+        kSettingsSwitcherAutoCloseEnabled: @NO,
+        kSettingsSwitcherAutoCloseBundles: @"cz.kolbi.wanotify",
         kSettingsInstallRightAway: @YES,
 
         kSettingsQuickLoaderEnabled: @NO,
@@ -9733,6 +9797,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL runFloatingDock = settings_enabled_tweak_should_run(d, kSettingsFloatingDockEnabled, springBoardPendingOnly);
             BOOL runLockedPreviews = settings_enabled_tweak_should_run(d, kSettingsLockedPreviewsEnabled, springBoardPendingOnly);
             BOOL relockPreviews = !lockedPreviewsEnabled && lockedpreviews_relock_pending();
+            BOOL runAutoClose = settings_enabled_tweak_should_run(d, kSettingsSwitcherAutoCloseEnabled, springBoardPendingOnly);
             BOOL runThemer = settings_enabled_tweak_should_run(d, kSettingsThemerEnabled, springBoardPendingOnly);
             BOOL runSnowBoardLite = settings_enabled_tweak_should_run(d, kSettingsSnowBoardLiteEnabled, springBoardPendingOnly);
             BOOL runLiveWP = settings_enabled_tweak_should_run(d, kSettingsLiveWPEnabled, springBoardPendingOnly);
@@ -9763,7 +9828,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL cleanupDisabledSpringBoardTweaks = settings_disabled_applied_springboard_cleanup_needed(d);
             NSSet<NSString *> *scopedKeys = pendingOnly ? settings_run_only_keys() : nil;
             BOOL undoDarkTweaks = settings_dark_tweaks_undo_needed(d, scopedKeys);
-            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
+            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
             BOOL needsSpringBoard = needsSpringBoardWork || forceSpringBoardRefresh;
 
             BOOL hasRunWork = patchSandboxExt || runPowercuff || resetPowercuff || runCarPlaySiri || needsSpringBoard;
@@ -9794,6 +9859,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runAppSwitcherGrid) total++;
             if (runFloatingDock) total++;
             if (runLockedPreviews || relockPreviews) total++;
+            if (runAutoClose) total++;
             if (runStageStrip) total++;
             if (runFastLockXLite) total++;
             if (runQuickLoader) total++;
@@ -9815,6 +9881,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runAppSwitcherGrid) [enabledTweaks addObject:@"app-switcher-grid"];
             if (runFloatingDock) [enabledTweaks addObject:@"ipad-dock"];
             if (runLockedPreviews) [enabledTweaks addObject:@"locked-previews"];
+            if (runAutoClose) [enabledTweaks addObject:@"switcher-autoclose"];
             if (runGravityLite) [enabledTweaks addObject:[NSString stringWithFormat:@"gravity(%ld%%)", (long)[d integerForKey:kSettingsGravityLiteMagnitudePct]]];
             if (runCarPlaySiri) [enabledTweaks addObject:@"carplay-without-siri"];
             if (runPowercuff) [enabledTweaks addObject:[NSString stringWithFormat:@"power(%@)", [d stringForKey:kSettingsPowercuffLevel] ?: @"nominal"]];
@@ -10174,6 +10241,15 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                         settings_progress(&step, total, "Hiding locked app previews again");
                         lockedpreviews_stop_in_session();
                         settings_mark_tweak_applied(kSettingsLockedPreviewsEnabled, NO);
+                    }
+
+                    if (runAutoClose) {
+                        settings_progress(&step, total, "Setting up switcher card auto-close");
+                        bool ok = autoclose_apply_in_session(settings_autoclose_bundles(d));
+                        settings_mark_tweak_applied(kSettingsSwitcherAutoCloseEnabled,
+                                                    ok && [d boolForKey:kSettingsSwitcherAutoCloseEnabled]);
+                        printf("[SETTINGS] Auto-Close Switcher Cards result=%d\n", ok);
+                        if (!ok) [runWarnings addObject:@"Auto-Close Switcher Cards"];
                     }
 
                     if (runFastLockXLite) {
@@ -15049,6 +15125,15 @@ static const NSInteger kPasscodePreviewRow = 1;
     ];
 }
 
+- (NSArray<NSDictionary *> *)switcherAutoCloseRows
+{
+    return @[
+        @{ @"kind": @"text", @"key": kSettingsSwitcherAutoCloseBundles, @"title": @"Apps",
+           @"placeholder": @"cz.kolbi.wanotify",
+           @"subtitle": @"Bundle IDs, separated by commas. Takes effect on the next run." },
+    ];
+}
+
 - (NSArray<NSDictionary *> *)fastLockXLiteRows
 {
     return @[
@@ -15217,6 +15302,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         case SectionPasscodeTheme: return self.passcodeThemeRows;
         case SectionSupervision: return self.supervisionRows;
         case SectionCarPlay: return self.carPlayRows;
+        case SectionSwitcherAutoClose: return self.switcherAutoCloseRows;
         case SectionLiveWP: return self.liveWPRows;
         case SectionQuickLoader: return self.quickLoaderRows;
         case SectionRepoTweaks: return self.repoTweaksRows;
@@ -15245,6 +15331,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         @{ @"title": @"Gravity Lite",       @"icon": @"arrow.down.circle.fill",              @"color": [UIColor systemGreenColor],  @"section": @(SectionGravityLite) },
         @{ @"title": @"App Switcher Grid",  @"icon": @"square.grid.2x2.fill",                @"color": [UIColor systemOrangeColor], @"section": @(SectionAppSwitcherGrid) },
         @{ @"title": @"iPad Dock",          @"icon": @"dock.rectangle",                      @"color": [UIColor systemBlueColor],   @"section": @(SectionFloatingDock) },
+        @{ @"title": @"Auto-Close Switcher Cards", @"icon": @"rectangle.stack.badge.minus",  @"color": [UIColor systemRedColor],    @"section": @(SectionSwitcherAutoClose) },
         @{ @"title": @"Location Simulator", @"icon": @"location.fill",                       @"color": [UIColor systemGreenColor],  @"section": @(SectionLocationSim) },
         @{ @"title": @"SnowBoard Lite",     @"icon": @"square.stack.3d.up.fill",             @"color": [UIColor systemCyanColor],   @"section": @(SectionSnowBoardLite) },
         @{ @"title": @"LiveWP",             @"icon": @"play.rectangle.fill",                 @"color": [UIColor systemPurpleColor], @"section": @(SectionLiveWP) },
@@ -15481,6 +15568,11 @@ UIViewController *settings_make_daemons_viewer(void)
                 (long)major];
         }
         return @"Adds extra padding and per-icon scaling on top of the stock home/dock layout. Defaults are zero padding and 100% scale (no change). Toggle Enable on and hit Run to apply; values aren't persisted across respring.";
+    }
+    if (s == SectionSwitcherAutoClose) {
+        return @"When one of these apps quits, SpringBoard removes its App Switcher card, as if you had swiped it away. "
+               @"For helper apps that open another app and quit, which otherwise leave an empty card behind every time.\n\n"
+               @"Set up in SpringBoard's memory by a run: it then works for every launch of the app until the next respring.";
     }
     if (s == SectionCarPlay) {
         return @"Lifts CarPlay's \"enable Siri\" lock-out while Siri stays off. "
