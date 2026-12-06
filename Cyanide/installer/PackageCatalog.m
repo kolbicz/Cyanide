@@ -402,7 +402,7 @@ static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
         Package *autoClose = [[Package alloc] initWithIdentifier:@"com.darksword.switcher-autoclose"
                                            name:@"Auto-Close Switcher Cards"
                                shortDescription:@"Remove a helper app's switcher card when it quits"
-                                longDescription:@"Some helper apps only open another app and quit, for example a push receiver that opens a chat. iOS still keeps an empty App Switcher card for them after every use. With this on, SpringBoard removes the card of the listed apps as soon as they quit, as if you had swiped it away.\n\nThe list of bundle IDs is in the tweak's settings. Applied in memory: a respring undoes it until the next Cyanide run."
+                                longDescription:@"Some helper apps only open another app and quit, for example a push receiver that opens a chat. iOS still keeps an empty App Switcher card for them after every use. With this on, SpringBoard removes the card of the listed apps as soon as they quit, as if you had swiped it away.\n\nChoose the apps in the tweak's settings. Applied in memory: a respring undoes it until the next Cyanide run."
                                         version:version
                                          author:@"kolbicz"
                                        category:@"SpringBoard"

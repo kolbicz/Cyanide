@@ -49,6 +49,7 @@
 #import "tweaks/floatingdock.h"
 #import "tweaks/locked_previews.h"
 #import "tweaks/switcher_autoclose.h"
+#import "AppPickerViewController.h"
 #import "tweaks/hide_home_bar.h"
 #import "tweaks/QuickLoader.h"
 #import "tweaks/RepoTweaks.h"
@@ -9563,7 +9564,7 @@ void settings_register_defaults(void)
         kSettingsFloatingDockEnabled: @NO,
         kSettingsLockedPreviewsEnabled: @NO,
         kSettingsSwitcherAutoCloseEnabled: @NO,
-        kSettingsSwitcherAutoCloseBundles: @"cz.kolbi.wanotify",
+        kSettingsSwitcherAutoCloseBundles: @"",
         kSettingsInstallRightAway: @YES,
 
         kSettingsQuickLoaderEnabled: @NO,
@@ -15127,11 +15128,34 @@ static const NSInteger kPasscodePreviewRow = 1;
 
 - (NSArray<NSDictionary *> *)switcherAutoCloseRows
 {
+    NSArray<NSString *> *ids = settings_autoclose_bundles(NSUserDefaults.standardUserDefaults);
+    NSString *summary = ids.count == 0 ? @"No apps selected"
+        : ids.count == 1 ? @"1 app"
+        : [NSString stringWithFormat:@"%lu apps", (unsigned long)ids.count];
     return @[
-        @{ @"kind": @"text", @"key": kSettingsSwitcherAutoCloseBundles, @"title": @"Apps",
-           @"placeholder": @"cz.kolbi.wanotify",
-           @"subtitle": @"Bundle IDs, separated by commas. Takes effect on the next run." },
+        @{ @"kind": @"info", @"title": summary,
+           @"subtitle": ids.count ? [ids componentsJoinedByString:@", "] : @"Choose the apps whose cards should go." },
+        @{ @"kind": @"button", @"title": @"Choose Apps…", @"action": @"autoclose-pick" },
     ];
+}
+
+- (void)presentSwitcherAutoClosePicker
+{
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    __weak typeof(self) weakSelf = self;
+    AppPickerViewController *picker =
+        [[AppPickerViewController alloc] initWithTitle:@"Auto-Close Apps"
+                                                footer:@"When one of these apps quits, its App Switcher card is removed."
+                                              selected:settings_autoclose_bundles(d)
+                                              onChange:^(NSArray<NSString *> *bundleIDs) {
+            [d setObject:[bundleIDs componentsJoinedByString:@", "] forKey:kSettingsSwitcherAutoCloseBundles];
+            // A new list needs a fresh apply: right away if SpringBoard is
+            // reachable, else with the next run.
+            settings_mark_tweak_applied(kSettingsSwitcherAutoCloseEnabled, NO);
+            settings_schedule_live_apply_for_key(kSettingsSwitcherAutoCloseEnabled);
+            [weakSelf.tableView reloadData];
+        }];
+    [self.navigationController pushViewController:picker animated:YES];
 }
 
 - (NSArray<NSDictionary *> *)fastLockXLiteRows
@@ -19923,6 +19947,12 @@ void cyanide_present_contact(UIViewController *host)
             }
         }
         // The number row falls through to the generic number-entry handler.
+    }
+
+    if (indexPath.section == SectionSwitcherAutoClose) {
+        NSDictionary *row = [self rowsForSection:indexPath.section][indexPath.row];
+        if ([row[@"action"] isEqualToString:@"autoclose-pick"]) [self presentSwitcherAutoClosePicker];
+        return;
     }
 
     if (indexPath.section == SectionNanoRegistry) {
