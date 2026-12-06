@@ -27,6 +27,13 @@ activity, omit it.
 
 ## Pending
 
+- [ ] New Auto-Close Switcher Cards tweak (SpringBoard, by kolbicz): when one of the apps you choose quits, its App Switcher card is removed as if you had swiped it away. Made for helper apps that open another app and quit, which otherwise leave an empty card every time. Pick the apps from a searchable list with icons; a run sets it up, and it lasts until the next respring.
+- [ ] CarPlay without Siri is now a tool instead of a package: open it and tap Lift CarPlay Lock-out while the car is connected. The Control Center button, the Shortcuts action and cyanide://carplay work without turning anything on first, and it no longer shows up as Already Active.
+- [ ] Fixed SpringBoard tweaks (SBCustomizer, Home Layout Extras, SpringBoard Tools, Locked App Previews, the DarkSword tweaks and others) showing as pending again after reopening Cyanide without a respring.
+- [ ] Fixed Arrange Pages losing apps from a page until the next respring when icons were moved into a full page.
+- [ ] Fixed SnowBoard Lite not repairing themed icons after the screen wakes, including a quick wake right after locking.
+- [ ] More reliable kernel access on M-series iPads.
+
 ## Released
 
 ### v1.9.0 - 2026-10-19
