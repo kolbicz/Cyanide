@@ -51,6 +51,7 @@ typedef NS_ENUM(NSInteger, CYPickerSection) {
     _footer = [footer copy];
     _onChange = [onChange copy];
     _selected = [NSMutableOrderedSet orderedSetWithArray:selectedBundleIDs ?: @[]];
+    _allowsMultipleSelection = YES;
     _apps = @[];
     _rows = @[@[], @[], @[]];
     return self;
@@ -206,6 +207,10 @@ typedef NS_ENUM(NSInteger, CYPickerSection) {
     if (section != CYPickerSectionCount - 1) return nil;
     if (self.status.length) return self.status;
     NSUInteger count = self.selected.count;
+    if (!self.allowsMultipleSelection) {
+        NSString *current = count ? [NSString stringWithFormat:@"Selected: %@", self.selected.firstObject] : @"No app selected.";
+        return self.footer.length ? [NSString stringWithFormat:@"%@\n\n%@", current, self.footer] : current;
+    }
     NSString *picked = count == 1 ? @"1 app selected." : [NSString stringWithFormat:@"%lu apps selected.", (unsigned long)count];
     return self.footer.length ? [NSString stringWithFormat:@"%@\n\n%@", picked, self.footer] : picked;
 }
@@ -231,6 +236,14 @@ typedef NS_ENUM(NSInteger, CYPickerSection) {
 {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     CYPickerApp *app = self.rows[indexPath.section][indexPath.row];
+    if (!self.allowsMultipleSelection) {
+        [self.selected removeAllObjects];
+        [self.selected addObject:app.bundleID];
+        if (self.onChange) self.onChange(self.selected.array);
+        [self.tableView reloadData];
+        [self.navigationController popViewControllerAnimated:YES];
+        return;
+    }
     if ([self.selected containsObject:app.bundleID]) {
         [self.selected removeObject:app.bundleID];
     } else {

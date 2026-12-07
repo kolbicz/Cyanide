@@ -14539,6 +14539,7 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
         @{ @"kind": @"text",    @"key": kSettingsSBCDockAppBundleID, @"title": @"Dock app bundle ID",
            @"placeholder": kSBCDefaultDockAppBundleID,
            @"subtitle": @"Defaults to the Watusi WhatsApp duplicate." },
+        @{ @"kind": @"button",  @"title": @"Choose Dock App…", @"action": @"sbc-dock-app-pick" },
         @{ @"kind": @"stepper", @"key": kSettingsSBCCols,       @"title": @"Home columns", @"min": @3, @"max": @7, @"default": @(kSBCDefaultCols) },
         @{ @"kind": @"stepper", @"key": kSettingsSBCRows,       @"title": @"Home rows", @"min": @4, @"max": @8, @"default": @(kSBCDefaultRows) },
         @{ @"kind": @"toggle",  @"key": kSettingsSBCHideLabels, @"title": @"Hide icon labels" },
@@ -14548,8 +14549,32 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
         @{ @"kind": @"toggle",  @"key": kSettingsSBCArrangePages, @"title": @"Arrange icons by page" },
         @{ @"kind": @"stepper", @"key": kSettingsSBCFirstPageIcons, @"title": @"First page icons", @"min": @12, @"max": @49, @"default": @(kSBCDefaultFirstPageIcons) },
         @{ @"kind": @"stepper", @"key": kSettingsSBCOtherPageIcons, @"title": @"Other page icons", @"min": @12, @"max": @49, @"default": @(kSBCDefaultOtherPageIcons) },
-        @{ @"kind": @"button",  @"title": @"Reset to Defaults" },
+        @{ @"kind": @"button",  @"title": @"Reset to Defaults", @"action": @"sbc-reset" },
     ];
+}
+
+- (void)presentSBCDockAppPicker
+{
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *current = [[d stringForKey:kSettingsSBCDockAppBundleID]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!current.length) current = kSBCDefaultDockAppBundleID;
+    __weak typeof(self) weakSelf = self;
+    AppPickerViewController *picker =
+        [[AppPickerViewController alloc] initWithTitle:@"Dock App"
+                                                footer:@"This app is moved into a newly available Dock slot when SBCustomizer is applied."
+                                              selected:@[current]
+                                              onChange:^(NSArray<NSString *> *bundleIDs) {
+            NSString *bundleID = bundleIDs.firstObject;
+            if (!bundleID.length) return;
+            [d setObject:bundleID forKey:kSettingsSBCDockAppBundleID];
+            printf("[SETTINGS] text %s=%s\n", kSettingsSBCDockAppBundleID.UTF8String, bundleID.UTF8String);
+            settings_note_package_configuration_changed(kSettingsSBCDockAppBundleID);
+            settings_schedule_live_apply_for_key(kSettingsSBCDockAppBundleID);
+            [weakSelf.tableView reloadData];
+        }];
+    picker.allowsMultipleSelection = NO;
+    [self.navigationController pushViewController:picker animated:YES];
 }
 
 - (NSArray<NSDictionary *> *)powercuffRows
@@ -20486,7 +20511,9 @@ void cyanide_present_contact(UIViewController *host)
 
     if (indexPath.section == SectionSBC) {
         NSDictionary *row = [self rowsForSection:indexPath.section][indexPath.row];
-        if ([row[@"kind"] isEqualToString:@"button"]) {
+        if ([row[@"action"] isEqualToString:@"sbc-dock-app-pick"]) {
+            [self presentSBCDockAppPicker];
+        } else if ([row[@"action"] isEqualToString:@"sbc-reset"]) {
             settings_reset_sbc_defaults();
             // In detail mode, SBC sits at table-view section 0.
             [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0]
