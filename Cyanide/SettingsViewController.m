@@ -15595,7 +15595,9 @@ UIViewController *settings_make_daemons_viewer(void)
     }
     if (s == SectionSwitcherAutoClose) {
         return @"When one of these apps quits, SpringBoard removes its App Switcher card, as if you had swiped it away. "
-               @"For helper apps that open another app and quit, which otherwise leave an empty card behind every time.\n\n"
+               @"Works for any app you pick, as soon as its process ends: when it quits on its own, crashes or is closed by iOS. "
+               @"Apps that are only in the background keep their card. "
+               @"Handy for apps that open another app and quit, which otherwise leave an empty card behind every time.\n\n"
                @"Set up in SpringBoard's memory by a run: it then works for every launch of the app until the next respring.";
     }
     if (s == SectionCarPlay) {
