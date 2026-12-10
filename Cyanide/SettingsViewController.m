@@ -48,6 +48,7 @@
 #import "tweaks/appswitchergrid.h"
 #import "tweaks/floatingdock.h"
 #import "tweaks/locked_previews.h"
+#import "tweaks/notif_probe.h"
 #import "tweaks/switcher_autoclose.h"
 #import "AppPickerViewController.h"
 #import "tweaks/hide_home_bar.h"
@@ -4929,6 +4930,31 @@ static long long settings_read_lock_screen_duration(void)
                 return -1;
             }
             return darksword_tweak_read_lockscreen_duration_in_session();
+        }
+    } @finally {
+        __sync_lock_release(&g_settings_actions_running);
+    }
+}
+
+// Automation Banners probe: reads the bulletin server's Shortcuts section
+// infos in SpringBoard. Read-only; results go to the activity log.
+static void settings_run_notif_probe(void)
+{
+    if (__sync_val_compare_and_swap(&g_settings_actions_running, kSettingsLockFree, kSettingsLockAction)) {
+        log_user("[NOTIFPROBE] Another action is running. Try again when it has finished.\n");
+        return;
+    }
+    @try {
+        if (!settings_ensure_kexploit_for_read()) {
+            log_user("[NOTIFPROBE] Kernel access isn't active. Run the chain first, then try again.\n");
+            return;
+        }
+        @synchronized (settings_rc_lock()) {
+            if (!settings_ensure_springboard_remote_call_locked()) {
+                log_user("[NOTIFPROBE] Could not open the SpringBoard channel. Nothing was read.\n");
+                return;
+            }
+            (void)notifprobe_run_in_session();
         }
     } @finally {
         __sync_lock_release(&g_settings_actions_running);
@@ -14594,6 +14620,15 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
     ];
 }
 
+- (NSArray<NSDictionary *> *)automationBannersRows
+{
+    return @[
+        @{ @"kind": @"button", @"title": @"Read Notification Settings", @"action": @"notifprobe-run",
+           @"requiresKRW": @YES,
+           @"subtitle": @"Read-only. Logs what SpringBoard has saved for Shortcuts' notifications." },
+    ];
+}
+
 - (NSArray<NSDictionary *> *)carPlayRows
 {
     return @[
@@ -15351,6 +15386,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         case SectionPasscodeTheme: return self.passcodeThemeRows;
         case SectionSupervision: return self.supervisionRows;
         case SectionCarPlay: return self.carPlayRows;
+        case SectionAutomationBanners: return self.automationBannersRows;
         case SectionSwitcherAutoClose: return self.switcherAutoCloseRows;
         case SectionLiveWP: return self.liveWPRows;
         case SectionQuickLoader: return self.quickLoaderRows;
@@ -15415,6 +15451,7 @@ UIViewController *settings_make_daemons_viewer(void)
         @{ @"title": @"OTA Updates",       @"icon": @"icloud.slash.fill",    @"color": [UIColor systemGrayColor],   @"section": @(SectionOTA) },
         @{ @"title": @"Supervision",       @"icon": @"building.2.fill",      @"color": [UIColor systemIndigoColor], @"section": @(SectionSupervision) },
         @{ @"title": @"CarPlay without Siri", @"icon": @"car.fill",           @"color": [UIColor systemGreenColor],  @"section": @(SectionCarPlay) },
+        @{ @"title": @"Automation Banners", @"icon": @"bell.slash.fill",      @"color": [UIColor systemOrangeColor], @"section": @(SectionAutomationBanners) },
         @{ @"title": @"Watch Pairing",     @"icon": @"applewatch.radiowaves.left.and.right", @"color": [UIColor systemPurpleColor], @"section": @(SectionNanoRegistry) },
         // Process Viewer: shipped in 1.7.0 after the rounds 23–42 stability work
         // (launchd-hijack ABBA avoidance, tro-dance helper liveness, safe-detach
@@ -15624,6 +15661,11 @@ UIViewController *settings_make_daemons_viewer(void)
                @"Apps that are only in the background keep their card. "
                @"Handy for apps that open another app and quit, which otherwise leave an empty card behind every time.\n\n"
                @"Set up in SpringBoard's memory by a run: it then works for every launch of the app until the next respring.";
+    }
+    if (s == SectionAutomationBanners) {
+        return @"Probe for muting Shortcuts' \"Running your automation\" banners. "
+               @"It reads the notification settings SpringBoard keeps for Shortcuts and writes them to the Log, "
+               @"without changing anything. Needs kernel access from an earlier Run.";
     }
     if (s == SectionCarPlay) {
         return @"Lifts CarPlay's \"enable Siri\" lock-out while Siri stays off. "
@@ -19946,6 +19988,16 @@ void cyanide_present_contact(UIViewController *host)
 
     if (indexPath.section == SectionCarPlay) {
         [self runCarPlayLift];
+        return;
+    }
+
+    if (indexPath.section == SectionAutomationBanners) {
+        if (!settings_device_supported()) return;
+        [self presentActivityLogWithCompletion:^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                settings_run_notif_probe();
+            });
+        }];
         return;
     }
 

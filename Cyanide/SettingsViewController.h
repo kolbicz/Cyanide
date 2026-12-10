@@ -41,6 +41,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     SectionSupervision,
     SectionCarPlay,
     SectionSwitcherAutoClose,
+    SectionAutomationBanners,
     SectionCount,
 };
 

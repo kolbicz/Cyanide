@@ -19,6 +19,7 @@
 #define locked_previews_h
 
 #import <stdbool.h>
+#import <stdint.h>
 
 bool lockedpreviews_apply_in_session(void);
 bool lockedpreviews_stop_in_session(void);
@@ -26,5 +27,7 @@ void lockedpreviews_forget_remote_state(void);
 // True after a successful apply until a stop has locked the previews again
 // (survives Cyanide and SpringBoard restarts, like the saved settings).
 bool lockedpreviews_relock_pending(void);
+// SpringBoard's BBServer instance (0 if not found). Needs an open session.
+uint64_t lockedpreviews_find_bbserver(void);
 
 #endif /* locked_previews_h */

@@ -79,11 +79,16 @@ static uint64_t lp_false_imp(void)
     return method ? r_dlsym_call(R_TIMEOUT, "method_getImplementation", method, 0, 0, 0, 0, 0, 0, 0) : 0;
 }
 
+static uint64_t lp_find_server(void)
+{
+    return lockedpreviews_find_bbserver();
+}
+
 // The BBServer instance is a BulletinBoard static next to the exported
 // __BBServerQueue (0x128 before it on 18.0.1). Nearby words are accepted
 // only when their isa is BBServer's class, read from memory, so nothing is
 // ever messaged that isn't the server.
-static uint64_t lp_find_server(void)
+uint64_t lockedpreviews_find_bbserver(void)
 {
     uint64_t serverCls = r_class("BBServer");
     uint64_t name = r_alloc_str("__BBServerQueue");
