@@ -835,6 +835,8 @@
 		<string>Versione minima del protocollo di configurazione</string>
 		<key>Share</key>
 		<string>Condividi</string>
+		<key>Share Live Log</key>
+		<string>Condividi log live</string>
 		<key>Share Log</key>
 		<string>Condividi log</string>
 		<key>Share…</key>

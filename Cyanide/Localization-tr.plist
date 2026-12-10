@@ -835,6 +835,8 @@
 		<string>Kurulum protokolü alt sınırı</string>
 		<key>Share</key>
 		<string>Paylaş</string>
+		<key>Share Live Log</key>
+		<string>Canlı günlüğü paylaş</string>
 		<key>Share Log</key>
 		<string>Günlüğü paylaş</string>
 		<key>Share…</key>

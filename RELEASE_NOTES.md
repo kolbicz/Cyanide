@@ -27,6 +27,8 @@ activity, omit it.
 
 ## Pending
 
+- [ ] Settings → About → Share Live Log: send the continuous live log (every line across runs and launches) by AirDrop, Files or any other share option.
+
 ## Released
 
 ### v1.41.0 - 2026-12-07

@@ -835,6 +835,8 @@
 		<string>설정 프로토콜 최솟값</string>
 		<key>Share</key>
 		<string>공유</string>
+		<key>Share Live Log</key>
+		<string>실시간 로그 공유</string>
 		<key>Share Log</key>
 		<string>로그 공유</string>
 		<key>Share…</key>

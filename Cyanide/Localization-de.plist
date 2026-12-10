@@ -833,6 +833,8 @@
 		<string>Setup-Untergrenze</string>
 		<key>Share</key>
 		<string>Teilen</string>
+		<key>Share Live Log</key>
+		<string>Live-Protokoll teilen</string>
 		<key>Share Log</key>
 		<string>Protokoll teilen</string>
 		<key>Share…</key>

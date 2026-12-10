@@ -835,6 +835,8 @@
 		<string>เวอร์ชันขั้นต่ำของโปรโตคอลการตั้งค่า</string>
 		<key>Share</key>
 		<string>แชร์</string>
+		<key>Share Live Log</key>
+		<string>แชร์บันทึกสด</string>
 		<key>Share Log</key>
 		<string>แชร์บันทึก</string>
 		<key>Share…</key>

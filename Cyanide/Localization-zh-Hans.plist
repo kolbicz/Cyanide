@@ -833,6 +833,8 @@
 		<string>设置下限</string>
 		<key>Share</key>
 		<string>分享</string>
+		<key>Share Live Log</key>
+		<string>分享实时日志</string>
 		<key>Share Log</key>
 		<string>分享日志</string>
 		<key>Share…</key>

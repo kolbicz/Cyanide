@@ -835,6 +835,8 @@
 		<string>Phiên bản tối thiểu của giao thức thiết lập</string>
 		<key>Share</key>
 		<string>Chia sẻ</string>
+		<key>Share Live Log</key>
+		<string>Chia sẻ nhật ký trực tiếp</string>
 		<key>Share Log</key>
 		<string>Chia sẻ nhật ký</string>
 		<key>Share…</key>

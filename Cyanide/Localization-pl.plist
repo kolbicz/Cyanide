@@ -835,6 +835,8 @@
 		<string>Minimalna wersja protokołu konfiguracji</string>
 		<key>Share</key>
 		<string>Udostępnij</string>
+		<key>Share Live Log</key>
+		<string>Udostępnij dziennik na żywo</string>
 		<key>Share Log</key>
 		<string>Udostępnij dziennik</string>
 		<key>Share…</key>

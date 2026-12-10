@@ -15590,7 +15590,7 @@ UIViewController *settings_make_daemons_viewer(void)
         case RootSectionInDev:         return (NSInteger)self.inDevBundleRows.count;
         case RootSectionSystemBundles:  return (NSInteger)self.systemBundleRows.count;
         case RootSectionLara:           return settings_device_supported() ? (NSInteger)self.laraRows.count : 0;
-        case RootSectionAbout:          return 6;
+        case RootSectionAbout:          return 7;
         case RootSectionWarning:        return 0;
         case RootSectionCount:          return 0;
     }
@@ -16051,6 +16051,10 @@ UIViewController *settings_make_daemons_viewer(void)
         case 4:
             cell.imageView.image = [SettingsViewController iconBadgeWithSymbol:@"square.and.arrow.up" color:UIColor.systemGreenColor size:29.0];
             cell.textLabel.text = @"Share Log";
+            break;
+        case 5:
+            cell.imageView.image = [SettingsViewController iconBadgeWithSymbol:@"dot.radiowaves.left.and.right" color:UIColor.systemBlueColor size:29.0];
+            cell.textLabel.text = @"Share Live Log";
             break;
         default:
             cell.imageView.image = [SettingsViewController iconBadgeWithSymbol:@"globe" color:UIColor.systemBlueColor size:29.0];
@@ -17945,6 +17949,54 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
     [self presentViewController:vc animated:YES completion:nil];
 }
 
+// Shares <Documents>/live.log, the continuous log of every line across runs
+// and launches, through the share sheet (AirDrop, Files, Mail, ...). It is
+// flushed first and copied to a dated file, so the receiver gets a
+// meaningful name and a snapshot that doesn't grow while it is sent. The
+// previous rotated file (live.log.1) is included when it exists.
+- (void)openShareLiveLogFrom:(UIView *)sourceView
+{
+    log_live_flush();
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *live = [docs URLByAppendingPathComponent:@"live.log"];
+    NSURL *previous = [docs URLByAppendingPathComponent:@"live.log.1"];
+    if (![fm fileExistsAtPath:live.path]) {
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"No Log Yet"
+                                                                     message:@"The live log is empty. Use Cyanide once, then come back to share it."
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:ac animated:YES completion:nil];
+        return;
+    }
+
+    NSDateFormatter *df = [NSDateFormatter new];
+    df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    df.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *stamp = [df stringFromDate:NSDate.date];
+    NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"live-log-share"];
+    [fm removeItemAtURL:dir error:nil];
+    [fm createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSMutableArray *items = [NSMutableArray array];
+    NSURL *copy = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"Cyanide-live-%@.log", stamp]];
+    if ([fm copyItemAtURL:live toURL:copy error:nil]) [items addObject:copy];
+    if ([fm fileExistsAtPath:previous.path]) {
+        NSURL *copyPrev = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"Cyanide-live-%@-previous.log", stamp]];
+        if ([fm copyItemAtURL:previous toURL:copyPrev error:nil]) [items addObject:copyPrev];
+    }
+    if (items.count == 0) [items addObject:live];
+
+    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:items
+                                                                     applicationActivities:nil];
+    UIPopoverPresentationController *popover = vc.popoverPresentationController;
+    if (popover) {
+        UIView *anchor = sourceView ?: self.view;
+        popover.sourceView = anchor;
+        popover.sourceRect = anchor.bounds;
+    }
+    [self presentViewController:vc animated:YES completion:nil];
+}
 
 // Contact owner (zeroxjf) with the diagnostic log inline in the body. Build
 // info sits between the user's typing area at the top and the log dump
@@ -19831,7 +19883,12 @@ void cyanide_present_contact(UIViewController *host)
                     case 2: [self showAppIconPicker]; break;
                     case 3: [self openViewLog]; break;
                     case 4: [self openShareLog]; break;
-                    case 5: [self presentLanguagePicker]; break;
+                    case 5: {
+                        UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+                        [self openShareLiveLogFrom:cell];
+                        break;
+                    }
+                    case 6: [self presentLanguagePicker]; break;
                 }
                 return;
             }

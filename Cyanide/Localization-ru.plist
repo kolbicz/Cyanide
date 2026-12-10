@@ -835,6 +835,8 @@
 		<string>Минимальная версия протокола настройки</string>
 		<key>Share</key>
 		<string>Поделиться</string>
+		<key>Share Live Log</key>
+		<string>Поделиться живым журналом</string>
 		<key>Share Log</key>
 		<string>Поделиться журналом</string>
 		<key>Share…</key>

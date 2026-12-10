@@ -835,6 +835,8 @@
 		<string>الحد الأدنى لإصدار بروتوكول الإعداد</string>
 		<key>Share</key>
 		<string>مشاركة</string>
+		<key>Share Live Log</key>
+		<string>مشاركة السجل المباشر</string>
 		<key>Share Log</key>
 		<string>مشاركة السجل</string>
 		<key>Share…</key>

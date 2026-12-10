@@ -833,6 +833,8 @@
 		<string>Seuil d’installation</string>
 		<key>Share</key>
 		<string>Partager</string>
+		<key>Share Live Log</key>
+		<string>Partager le journal en direct</string>
 		<key>Share Log</key>
 		<string>Partager le journal</string>
 		<key>Share…</key>

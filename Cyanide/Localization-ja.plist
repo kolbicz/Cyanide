@@ -835,6 +835,8 @@
 		<string>設定プロトコルの下限</string>
 		<key>Share</key>
 		<string>共有</string>
+		<key>Share Live Log</key>
+		<string>ライブログを共有</string>
 		<key>Share Log</key>
 		<string>ログを共有</string>
 		<key>Share…</key>
