@@ -130,7 +130,6 @@ static const NSInteger kSecPasscodeTheme    = SectionPasscodeTheme;
 static const NSInteger kSecOTA              = SectionOTA;
 static const NSInteger kSecCarPlay          = SectionCarPlay;
 static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
-static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
 
 + (NSArray<Package *> *)allPackages
 {
@@ -424,7 +423,6 @@ static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
                                            kind:PackageInstallKindToggle
                                      enabledKey:kSettingsHideAutomationBannersEnabled
                                           isNew:YES];
-        hideAutoBanners.settingsSection = kSecAutomationBanners;
 
         Package *quickLoader = [[Package alloc] initWithIdentifier:@"com.darksword.quickloader"
                                            name:@"QuickLoader"

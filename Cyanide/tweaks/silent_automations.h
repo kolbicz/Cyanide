@@ -7,8 +7,7 @@
 //  Shortcuts app's bundle ID (-[WFUserNotificationManager init]:
 //  initWithBundleIdentifier:VCCurrentPlatformShortcutsAppBundleIdentifier),
 //  so it obeys the notification settings of the com.apple.shortcuts section
-//  in SpringBoard's bulletin server. iOS never saves a section for it (the
-//  probe finds none), so Settings › Notifications doesn't list Shortcuts and
+//  in SpringBoard's bulletin server. iOS never saves a section for it, so Settings › Notifications doesn't list Shortcuts and
 //  the switch can't be reached.
 //
 //  This writes that section the way Settings' own switch does:
