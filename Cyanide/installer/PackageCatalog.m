@@ -130,6 +130,7 @@ static const NSInteger kSecPasscodeTheme    = SectionPasscodeTheme;
 static const NSInteger kSecOTA              = SectionOTA;
 static const NSInteger kSecCarPlay          = SectionCarPlay;
 static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
+static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
 
 + (NSArray<Package *> *)allPackages
 {
@@ -412,6 +413,19 @@ static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
                                           isNew:YES];
         autoClose.settingsSection = kSecSwitcherAutoClose;
 
+        Package *hideAutoBanners = [[Package alloc] initWithIdentifier:@"com.darksword.hide-automation-banners"
+                                           name:@"Hide Automation Banners"
+                               shortDescription:@"No more \"Running your automation\""
+                                longDescription:@"Bluetooth, Wi-Fi, Location, Email and Message automations always show a \"Running your automation\" banner, and iOS doesn't list Shortcuts in Settings › Notifications, so it can't be turned off there. This turns Shortcuts' notifications off, as that switch would. The automations still run.\n\nIt is a normal notification setting, saved by iOS: it stays after a respring and a reboot, and nothing keeps running. It also hides Shortcuts' other notifications (\"Notify When Run\", errors). Turning the tweak off turns them back on."
+                                        version:version
+                                         author:@"kolbicz"
+                                       category:@"SpringBoard"
+                                     symbolName:@"bell.slash"
+                                           kind:PackageInstallKindToggle
+                                     enabledKey:kSettingsHideAutomationBannersEnabled
+                                          isNew:YES];
+        hideAutoBanners.settingsSection = kSecAutomationBanners;
+
         Package *quickLoader = [[Package alloc] initWithIdentifier:@"com.darksword.quickloader"
                                            name:@"QuickLoader"
                                shortDescription:@"Executes custom .js code"
@@ -649,6 +663,7 @@ static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
             floatingDock,
             lockedPreviews,
             autoClose,
+            hideAutoBanners,
             carPlayWithoutSiri,
             quickLoader,
         ];

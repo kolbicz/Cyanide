@@ -23,4 +23,9 @@
 // Needs an open SpringBoard session. Returns the report (also logged).
 NSString *notifprobe_run_in_session(void);
 
+// For `seconds`, samples every collection BBServer holds once a second and
+// logs what is added or removed: run an automation meanwhile to see where
+// its banner lands. Read-only; sends no BBServer methods. Needs a session.
+NSString *notifprobe_watch_in_session(int seconds);
+
 #endif /* notif_probe_h */

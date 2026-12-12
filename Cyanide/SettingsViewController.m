@@ -28,6 +28,7 @@
 #import "tweaks/respring.h"
 #import "tweaks/powercuff.h"
 #import "tweaks/carplay_siri.h"
+#import "tweaks/silent_automations.h"
 #import "tweaks/statbar.h"
 #import "tweaks/experimental_tweaks.h"
 #import "tweaks/nsbar.h"
@@ -602,6 +603,7 @@ NSString * const kSettingsAppSwitcherGridEnabled = @"AppSwitcherGridEnabled";
 NSString * const kSettingsFloatingDockEnabled = @"FloatingDockEnabled";
 NSString * const kSettingsLockedPreviewsEnabled = @"LockedPreviewsEnabled";
 NSString * const kSettingsSwitcherAutoCloseEnabled = @"SwitcherAutoCloseEnabled";
+NSString * const kSettingsHideAutomationBannersEnabled = @"HideAutomationBannersEnabled";
 NSString * const kSettingsSwitcherAutoCloseBundles = @"SwitcherAutoCloseBundles";
 NSString * const kSettingsInstallRightAway = @"InstallRightAway";
 NSString * const kSettingsFastLockXLiteEnabled = @"FastLockXLiteEnabled";
@@ -1452,6 +1454,7 @@ static NSSet<NSString *> *settings_springboard_oneshot_keys(void)
             kSettingsFloatingDockEnabled,
             kSettingsLockedPreviewsEnabled,
             kSettingsSwitcherAutoCloseEnabled,
+            kSettingsHideAutomationBannersEnabled,
             kSettingsDSDisableAppLibrary,
             kSettingsDSDisableIconFlyIn,
             kSettingsDSHideNewAppDots,
@@ -3677,6 +3680,19 @@ static void settings_terminal_kexploit_cleanup_sync_internal(const char *reason)
 
     @synchronized (settings_rc_lock()) {
         if (g_springboard_rc_ready) {
+            // An action that left the channel open (Automation Banners probe,
+            // Lock Screen Duration read, ...) is usually followed by the 5 s
+            // idle detach, so KRW rests in launchd when the app is closed.
+            // Without it the tweak stops fail and destroy can't sign the
+            // synthetic thread's exit: it stays parked at 0x401 and
+            // SpringBoard dies (SIGBUS at 0x401) once our ports are gone
+            // (SpringBoard-2026-12-10-215453/-220030, -2026-12-11-074238).
+            // Same forced reattach as the fastkill teardown below.
+            if (!kexploit_krw_ready()) {
+                BOOL reattached = kexploit_krw_force_reattach_for_teardown();
+                printf("[SETTINGS] terminal cleanup: KRW idle-detached with the SpringBoard channel open — "
+                       "forced reattach %s\n", reattached ? "OK" : "FAILED");
+            }
             settings_stop_springboard_tweaks_locked("terminal cleanup", NO);
             settings_destroy_springboard_remote_call_locked(reason ?: "terminal KRW cleanup");
         } else {
@@ -4937,8 +4953,10 @@ static long long settings_read_lock_screen_duration(void)
 }
 
 // Automation Banners probe: reads the bulletin server's Shortcuts section
-// infos in SpringBoard. Read-only; results go to the activity log.
-static void settings_run_notif_probe(void)
+// infos in SpringBoard, or with watch, logs for 30 s what changes in the
+// server while an automation runs. Read-only; results go to the activity log.
+// (Hiding the banners is the Hide Automation Banners tweak.)
+static void settings_run_notif_probe(bool watch)
 {
     if (__sync_val_compare_and_swap(&g_settings_actions_running, kSettingsLockFree, kSettingsLockAction)) {
         log_user("[NOTIFPROBE] Another action is running. Try again when it has finished.\n");
@@ -4954,7 +4972,13 @@ static void settings_run_notif_probe(void)
                 log_user("[NOTIFPROBE] Could not open the SpringBoard channel. Nothing was read.\n");
                 return;
             }
-            (void)notifprobe_run_in_session();
+            if (watch) (void)notifprobe_watch_in_session(30);
+            else (void)notifprobe_run_in_session();
+            // Close the channel now, while KRW is live, as a finished run does;
+            // left open it would have to be torn down at app exit, after the
+            // idle detach has parked KRW.
+            if (!settings_has_persistent_springboard_remote_call_user() && g_springboard_rc_ready)
+                settings_destroy_springboard_remote_call_locked_internal_ex("Automation Banners probe done", YES, YES);
         }
     } @finally {
         __sync_lock_release(&g_settings_actions_running);
@@ -8384,6 +8408,11 @@ static BOOL settings_key_is_lockedpreviews(NSString *key)
     return [key isEqualToString:kSettingsLockedPreviewsEnabled];
 }
 
+static BOOL settings_key_is_hideautobanners(NSString *key)
+{
+    return [key isEqualToString:kSettingsHideAutomationBannersEnabled];
+}
+
 static BOOL settings_key_is_autoclose(NSString *key)
 {
     return [key isEqualToString:kSettingsSwitcherAutoCloseEnabled];
@@ -9032,6 +9061,31 @@ static void settings_schedule_live_apply_for_key(NSString *key)
         return;
     }
 
+    if (settings_key_is_hideautobanners(key)) {
+        // A saved notification setting: applied or undone at once while the
+        // SpringBoard channel is open, else by the next Run.
+        BOOL enabled = [d boolForKey:kSettingsHideAutomationBannersEnabled];
+        if (!enabled) settings_mark_tweak_applied(kSettingsHideAutomationBannersEnabled, NO);
+        if (g_springboard_rc_ready && (enabled || silentautomations_show_pending())) {
+            dispatch_async(dispatch_get_global_queue(0, 0), ^{
+                @synchronized (settings_rc_lock()) {
+                    BOOL want = [d boolForKey:kSettingsHideAutomationBannersEnabled];
+                    if (settings_cleanup_in_progress() || !g_springboard_rc_ready ||
+                        want != enabled) return;
+                    SilentAutomationsResult result = silentautomations_set_in_session(want);
+                    if (want) settings_mark_tweak_applied(kSettingsHideAutomationBannersEnabled,
+                                                          result == SilentAutomationsDone);
+                    printf("[SETTINGS] live Hide Automation Banners %s result=%d\n",
+                           want ? "apply" : "undo", (int)result);
+                }
+                settings_notify_package_queue_changed_async();
+            });
+        } else {
+            settings_notify_package_queue_changed_async();
+        }
+        return;
+    }
+
     if (settings_key_is_lockedpreviews(key)) {
         if ([d boolForKey:kSettingsLockedPreviewsEnabled] && g_springboard_rc_ready) {
             dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -9590,6 +9644,7 @@ void settings_register_defaults(void)
         kSettingsFloatingDockEnabled: @NO,
         kSettingsLockedPreviewsEnabled: @NO,
         kSettingsSwitcherAutoCloseEnabled: @NO,
+        kSettingsHideAutomationBannersEnabled: @NO,
         kSettingsSwitcherAutoCloseBundles: @"",
         kSettingsInstallRightAway: @YES,
 
@@ -9825,6 +9880,8 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL runLockedPreviews = settings_enabled_tweak_should_run(d, kSettingsLockedPreviewsEnabled, springBoardPendingOnly);
             BOOL relockPreviews = !lockedPreviewsEnabled && lockedpreviews_relock_pending();
             BOOL runAutoClose = settings_enabled_tweak_should_run(d, kSettingsSwitcherAutoCloseEnabled, springBoardPendingOnly);
+            BOOL runHideAutoBanners = settings_enabled_tweak_should_run(d, kSettingsHideAutomationBannersEnabled, springBoardPendingOnly);
+            BOOL showAutoBanners = ![d boolForKey:kSettingsHideAutomationBannersEnabled] && silentautomations_show_pending();
             BOOL runThemer = settings_enabled_tweak_should_run(d, kSettingsThemerEnabled, springBoardPendingOnly);
             BOOL runSnowBoardLite = settings_enabled_tweak_should_run(d, kSettingsSnowBoardLiteEnabled, springBoardPendingOnly);
             BOOL runLiveWP = settings_enabled_tweak_should_run(d, kSettingsLiveWPEnabled, springBoardPendingOnly);
@@ -9855,7 +9912,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL cleanupDisabledSpringBoardTweaks = settings_disabled_applied_springboard_cleanup_needed(d);
             NSSet<NSString *> *scopedKeys = pendingOnly ? settings_run_only_keys() : nil;
             BOOL undoDarkTweaks = settings_dark_tweaks_undo_needed(d, scopedKeys);
-            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
+            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runHideAutoBanners || showAutoBanners || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
             BOOL needsSpringBoard = needsSpringBoardWork || forceSpringBoardRefresh;
 
             BOOL hasRunWork = patchSandboxExt || runPowercuff || resetPowercuff || runCarPlaySiri || needsSpringBoard;
@@ -9887,6 +9944,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runFloatingDock) total++;
             if (runLockedPreviews || relockPreviews) total++;
             if (runAutoClose) total++;
+            if (runHideAutoBanners || showAutoBanners) total++;
             if (runStageStrip) total++;
             if (runFastLockXLite) total++;
             if (runQuickLoader) total++;
@@ -9909,6 +9967,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runFloatingDock) [enabledTweaks addObject:@"ipad-dock"];
             if (runLockedPreviews) [enabledTweaks addObject:@"locked-previews"];
             if (runAutoClose) [enabledTweaks addObject:@"switcher-autoclose"];
+            if (runHideAutoBanners) [enabledTweaks addObject:@"hide-automation-banners"];
             if (runGravityLite) [enabledTweaks addObject:[NSString stringWithFormat:@"gravity(%ld%%)", (long)[d integerForKey:kSettingsGravityLiteMagnitudePct]]];
             if (runCarPlaySiri) [enabledTweaks addObject:@"carplay-without-siri"];
             if (runPowercuff) [enabledTweaks addObject:[NSString stringWithFormat:@"power(%@)", [d stringForKey:kSettingsPowercuffLevel] ?: @"nominal"]];
@@ -10268,6 +10327,22 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                         settings_progress(&step, total, "Hiding locked app previews again");
                         lockedpreviews_stop_in_session();
                         settings_mark_tweak_applied(kSettingsLockedPreviewsEnabled, NO);
+                    }
+
+                    if (runHideAutoBanners || showAutoBanners) {
+                        settings_progress(&step, total, runHideAutoBanners ? "Hiding automation banners"
+                                                                           : "Showing automation banners again");
+                        SilentAutomationsResult result = silentautomations_set_in_session(runHideAutoBanners);
+                        if (runHideAutoBanners)
+                            settings_mark_tweak_applied(kSettingsHideAutomationBannersEnabled,
+                                                        result == SilentAutomationsDone &&
+                                                        [d boolForKey:kSettingsHideAutomationBannersEnabled]);
+                        printf("[SETTINGS] Hide Automation Banners %s result=%d\n",
+                               runHideAutoBanners ? "apply" : "undo", (int)result);
+                        if (result == SilentAutomationsDone)
+                            log_user("[OK] %s\n", runHideAutoBanners ? "Automation banners hidden (Shortcuts notifications off)."
+                                                                     : "Shortcuts notifications back on.");
+                        else [runWarnings addObject:@"Hide Automation Banners"];
                     }
 
                     if (runAutoClose) {
@@ -14626,6 +14701,9 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
         @{ @"kind": @"button", @"title": @"Read Notification Settings", @"action": @"notifprobe-run",
            @"requiresKRW": @YES,
            @"subtitle": @"Read-only. Logs what SpringBoard has saved for Shortcuts' notifications." },
+        @{ @"kind": @"button", @"title": @"Watch for Banners (30 s)", @"action": @"notifprobe-watch",
+           @"requiresKRW": @YES,
+           @"subtitle": @"Read-only. Tap, then run an automation that shows its banner within 30 seconds." },
     ];
 }
 
@@ -15663,9 +15741,9 @@ UIViewController *settings_make_daemons_viewer(void)
                @"Set up in SpringBoard's memory by a run: it then works for every launch of the app until the next respring.";
     }
     if (s == SectionAutomationBanners) {
-        return @"Probe for muting Shortcuts' \"Running your automation\" banners. "
-               @"It reads the notification settings SpringBoard keeps for Shortcuts and writes them to the Log, "
-               @"without changing anything. Needs kernel access from an earlier Run.";
+        return @"Hide Automation Banners is in the Installer, under SpringBoard. These two probes only read: "
+               @"SpringBoard's saved notification settings for Shortcuts, or what changes in the notification server "
+               @"while an automation runs. Both need kernel access from an earlier Run.";
     }
     if (s == SectionCarPlay) {
         return @"Lifts CarPlay's \"enable Siri\" lock-out while Siri stays off. "
@@ -20050,9 +20128,12 @@ void cyanide_present_contact(UIViewController *host)
 
     if (indexPath.section == SectionAutomationBanners) {
         if (!settings_device_supported()) return;
+        NSArray<NSDictionary *> *rows = [self rowsForSection:SectionAutomationBanners];
+        NSString *action = indexPath.row < (NSInteger)rows.count ? rows[indexPath.row][@"action"] : nil;
+        bool watch = [action isEqualToString:@"notifprobe-watch"];
         [self presentActivityLogWithCompletion:^{
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                settings_run_notif_probe();
+                settings_run_notif_probe(watch);
             });
         }];
         return;
