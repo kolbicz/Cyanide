@@ -130,6 +130,7 @@ static const NSInteger kSecPasscodeTheme    = SectionPasscodeTheme;
 static const NSInteger kSecOTA              = SectionOTA;
 static const NSInteger kSecCarPlay          = SectionCarPlay;
 static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
+static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
 
 + (NSArray<Package *> *)allPackages
 {
@@ -412,17 +413,20 @@ static const NSInteger kSecSwitcherAutoClose = SectionSwitcherAutoClose;
                                           isNew:YES];
         autoClose.settingsSection = kSecSwitcherAutoClose;
 
+        // A manual tool like OTA Updates: iOS saves the setting, so a
+        // queued package re-applying it every run would add nothing.
         Package *hideAutoBanners = [[Package alloc] initWithIdentifier:@"com.darksword.hide-automation-banners"
-                                           name:@"Hide Automation Banners"
-                               shortDescription:@"No more \"Running your automation\""
-                                longDescription:@"Bluetooth, Wi-Fi, Location, Email and Message automations always show a \"Running your automation\" banner, and iOS doesn't list Shortcuts in Settings › Notifications, so it can't be turned off there. This turns Shortcuts' notifications off, as that switch would. The automations still run.\n\nIt is a normal notification setting, saved by iOS: it stays after a respring and a reboot, and nothing keeps running. It also hides Shortcuts' other notifications (\"Notify When Run\", errors). Turning the tweak off turns them back on."
+                                           name:@"Automation Banners"
+                               shortDescription:@"Hide \"Running your automation\""
+                                longDescription:@"Bluetooth, Wi-Fi, Location, Email and Message automations always show a \"Running your automation\" banner, and iOS doesn't list Shortcuts in Settings › Notifications, so it can't be turned off there. This turns Shortcuts' notifications off, as that switch would. The automations still run.\n\nThis is a manual tool, not a queued package. Open Controls, then tap Hide Automation Banners; the change is made immediately, with no Run or Apply step. iOS saves it like any notification setting, so it stays after a respring and a reboot. Show Automation Banners turns the notifications back on, and Read Current Status reports which is set.\n\nIt also hides Shortcuts' other notifications (\"Notify When Run\", errors). Run the chain at least once first so kernel access is active."
                                         version:version
                                          author:@"kolbicz"
-                                       category:@"SpringBoard"
-                                     symbolName:@"bell.slash"
-                                           kind:PackageInstallKindToggle
-                                     enabledKey:kSettingsHideAutomationBannersEnabled
+                                       category:@"System"
+                                     symbolName:@"bell.slash.fill"
+                                           kind:PackageInstallKindDirectTool
+                                     enabledKey:nil
                                           isNew:YES];
+        hideAutoBanners.settingsSection = kSecAutomationBanners;
 
         Package *quickLoader = [[Package alloc] initWithIdentifier:@"com.darksword.quickloader"
                                            name:@"QuickLoader"

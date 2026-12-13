@@ -36,9 +36,9 @@ typedef enum {
 // Needs the SpringBoard channel open (callers hold settings_rc_lock()).
 // hide: Shortcuts notifications off; !hide: back on.
 SilentAutomationsResult silentautomations_set_in_session(bool hide);
-// True after Cyanide hid them until it has shown them again (kept in
-// Cyanide's defaults, like the setting it tracks, across restarts/reboots):
-// a switched-off tweak then knows it still has to turn them back on.
-bool silentautomations_show_pending(void);
+// Saved authorizationStatus of Shortcuts' notifications: 1 denied (hidden),
+// 2 authorized, other UNAuthorizationStatus values as saved, -1 if nothing
+// is saved (iOS defaults: shown). Needs the SpringBoard channel open.
+long silentautomations_status_in_session(void);
 
 #endif /* silent_automations_h */

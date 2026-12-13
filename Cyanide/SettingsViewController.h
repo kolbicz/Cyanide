@@ -41,6 +41,7 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     SectionSupervision,
     SectionCarPlay,
     SectionSwitcherAutoClose,
+    SectionAutomationBanners,
     SectionCount,
 };
 
@@ -141,8 +142,6 @@ extern NSString * const kSettingsAppSwitcherGridEnabled;
 extern NSString * const kSettingsFloatingDockEnabled;
 extern NSString * const kSettingsLockedPreviewsEnabled;
 extern NSString * const kSettingsSwitcherAutoCloseEnabled;
-// Hide Automation Banners: Shortcuts' notifications off (a saved setting).
-extern NSString * const kSettingsHideAutomationBannersEnabled;
 extern NSString * const kSettingsSwitcherAutoCloseBundles;
 // Launch Options: Installer toggles apply at once when kernel access is saved.
 extern NSString * const kSettingsInstallRightAway;

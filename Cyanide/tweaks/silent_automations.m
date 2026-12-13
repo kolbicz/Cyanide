@@ -8,8 +8,6 @@
 //
 
 #import "silent_automations.h"
-
-#import <Foundation/Foundation.h>
 #import "locked_previews.h"
 #import "remote_objc.h"
 #import "../LogTextView.h"
@@ -22,13 +20,6 @@
 #define SA_AUTH_AUTHORIZED 2
 #define SA_VERIFY_TRIES 12          // x 250 ms
 #define SA_VERIFY_INTERVAL_US 250000
-
-static NSString *const kSAShowPendingKey = @"CyanideAutomationBannersShowPending";
-
-bool silentautomations_show_pending(void)
-{
-    return [NSUserDefaults.standardUserDefaults boolForKey:kSAShowPendingKey];
-}
 
 // Shortcuts' saved section info, or 0. Autoreleased in SpringBoard.
 static uint64_t sa_saved_info(uint64_t serverCls, uint64_t sectionID)
@@ -110,11 +101,6 @@ SilentAutomationsResult silentautomations_set_in_session(bool hide)
         }
         printf("[SILENTAUTO] %s: saved authorizationStatus now %ld (wanted %ld)\n", what, after, want);
         result = after == want ? SilentAutomationsDone : SilentAutomationsUnconfirmed;
-        // Hidden (or maybe hidden): a switch-off must show them again.
-        // Shown: nothing left to undo.
-        if (hide) [NSUserDefaults.standardUserDefaults setBool:YES forKey:kSAShowPendingKey];
-        else if (result == SilentAutomationsDone)
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:kSAShowPendingKey];
         if (result == SilentAutomationsUnconfirmed)
             log_user("[SILENTAUTO] The change was sent, but SpringBoard hasn't saved it yet. "
                      "Run an automation to check, or tap again.\n");
@@ -123,4 +109,16 @@ SilentAutomationsResult silentautomations_set_in_session(bool hide)
     if (r_is_objc_ptr(info)) r_msg2(info, "release", 0, 0, 0, 0);
     r_msg2(sectionID, "release", 0, 0, 0, 0);
     return result;
+}
+
+long silentautomations_status_in_session(void)
+{
+    uint64_t serverCls = r_class("BBServer");
+    if (!r_is_objc_ptr(serverCls)) return -1;
+    uint64_t sectionID = r_nsstr_retained(SA_SECTION_ID);
+    if (!r_is_objc_ptr(sectionID)) return -1;
+    long status = sa_auth_status(sa_saved_info(serverCls, sectionID));
+    r_msg2(sectionID, "release", 0, 0, 0, 0);
+    printf("[SILENTAUTO] status: saved authorizationStatus %ld\n", status);
+    return status;
 }
