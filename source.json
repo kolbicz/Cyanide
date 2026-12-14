@@ -20,11 +20,11 @@
       "tintColor": "#02D7E0",
       "versions": [
         {
-          "version": "1.41.0",
-          "buildVersion": "1041000",
-          "date": "2026-12-07",
-          "size": 7383713,
-          "downloadURL": "https://github.com/kolbicz/Cyanide/releases/download/v1.41.0/Cyanide-1.41.0.ipa",
+          "version": "1.42.0",
+          "buildVersion": "1042000",
+          "date": "2026-12-14",
+          "size": 7389946,
+          "downloadURL": "https://github.com/kolbicz/Cyanide/releases/download/v1.42.0/Cyanide-1.42.0.ipa",
           "localizedDescription": "",
           "minOSVersion": "17.0"
         }
