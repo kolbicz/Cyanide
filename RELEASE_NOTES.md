@@ -27,9 +27,12 @@ activity, omit it.
 
 ## Pending
 
-- [ ] Settings → About → Share Live Log: send the continuous live log (every line across runs and launches) by AirDrop, Files or any other share option.
-
 ## Released
+
+### v1.42.0 - 2026-12-14
+
+- [x] New Automation Banners tool (System, by kolbicz): Hide Automation Banners turns Shortcuts' notifications off, which removes the "Running your automation" banner that Bluetooth, Wi-Fi, Location, Email and Message automations always show; the automations still run. A one-time action like OTA Updates: iOS saves the setting, so it stays after a respring and a reboot. Show Automation Banners turns them back on, and Read Current Status reports which is set. Also hides Shortcuts' other notifications ("Notify When Run", errors).
+- [x] Settings → About → Share Live Log: send the continuous live log (every line across runs and launches) by AirDrop, Files or any other share option.
 
 ### v1.41.0 - 2026-12-07
 
