@@ -3,6 +3,7 @@
 //
 
 #import "darksword_ota.h"
+#import "file_protection.h"
 #import "../LogTextView.h"
 #import "../TaskRop/RemoteCall.h"
 #import "../kexploit/kexploit_opa334.h"
@@ -386,6 +387,7 @@ static bool ota_write_disabled_plist(NSDictionary *plist, NSString *plistPath, N
             printf("[OTA] open temp disabled.plist failed errno=%d\n", errno);
             break;
         }
+        if (!cy_match_protection_class(fd, cy_protection_class_of(plistPath.UTF8String), "OTA")) break;
 
         printf("[OTA] locally writing %lu bytes to temp disabled.plist\n",
                (unsigned long)outData.length);

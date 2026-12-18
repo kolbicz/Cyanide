@@ -14,6 +14,7 @@
 //
 
 #import "passcode_theme.h"
+#import "file_protection.h"
 
 #import "../LogTextView.h"
 #import "../SBLArchiveExtractor.h"
@@ -472,6 +473,7 @@ static bool pt_write_data_to_target(NSData *data,
                      dir.UTF8String, errno);
             break;
         }
+        if (!cy_match_protection_class(fd, cy_protection_class_of(targetPath.UTF8String), "PASSCODE")) break;
 
         if (!pt_write_all(fd, data.bytes, data.length)) break;
 

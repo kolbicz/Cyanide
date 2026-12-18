@@ -19,6 +19,7 @@
 //
 
 #import "mobilegestalt.h"
+#import "file_protection.h"
 #import "darksword_ota.h"
 #import "../LogTextView.h"
 #import "../kexploit/vnode.h"
@@ -607,6 +608,8 @@ static bool mg_replace_file(NSData *data)
         return false;
     }
     mode_t finalMode = fileStat.st_mode & 07777;
+    int protClass = cy_protection_class_of(path.fileSystemRepresentation);
+    printf("[MG] protection class %d\n", protClass);
     printf("[MG] folder uid=%u mode=%o; file uid=%u gid=%u mode=%o\n", dirStat.st_uid, dirStat.st_mode & 07777,
            fileStat.st_uid, fileStat.st_gid, finalMode);
 
@@ -629,6 +632,7 @@ static bool mg_replace_file(NSData *data)
         unlink(temp.fileSystemRepresentation);
         fd = open(temp.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd < 0) { printf("[MG] open temp failed errno=%d\n", errno); break; }
+        if (!cy_match_protection_class(fd, protClass, "MG")) break;
         if (!mg_write_all(fd, data)) { printf("[MG] write failed errno=%d\n", errno); break; }
         if (fchmod(fd, finalMode) != 0) printf("[MG] fchmod temp %o errno=%d; trying the kernel route\n", finalMode, errno);
         if (fsync(fd) != 0) { printf("[MG] fsync failed errno=%d\n", errno); break; }

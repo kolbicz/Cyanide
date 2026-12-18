@@ -4,6 +4,7 @@
 //
 
 #import "call_recording_sound.h"
+#import "file_protection.h"
 #import "../LogTextView.h"
 #import "../kexploit/kexploit_opa334.h"
 #import "../kexploit/persistence.h"
@@ -268,6 +269,7 @@ static bool cr_write_data_to_target(NSData *data, NSString *targetPath)
                      targetPath.lastPathComponent.UTF8String, errno);
             break;
         }
+        if (!cy_match_protection_class(fd, cy_protection_class_of(targetPath.UTF8String), "CALLREC")) break;
 
         if (!cr_write_all(fd, data.bytes, data.length)) break;
         if (fsync(fd) != 0) {

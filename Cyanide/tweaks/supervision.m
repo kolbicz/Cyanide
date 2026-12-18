@@ -3,6 +3,7 @@
 //
 
 #import "supervision.h"
+#import "file_protection.h"
 #import "darksword_ota.h"
 #import "../LogTextView.h"
 #import "../kexploit/vnode.h"
@@ -151,6 +152,7 @@ static bool sup_write_plist(NSDictionary *plist, NSPropertyListFormat format)
         unlink(temp.fileSystemRepresentation);
         fd = open(temp.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (fd < 0) { printf("[SUPERVISION] open temp failed errno=%d\n", errno); break; }
+        if (!cy_match_protection_class(fd, cy_protection_class_of(path.fileSystemRepresentation), "SUPERVISION")) break;
         if (!sup_write_all(fd, data)) { printf("[SUPERVISION] write failed errno=%d\n", errno); break; }
         // Owner can chmod its own file; the kernel route is only a fallback
         // (it refused 0666 on iOS 18.0.1 where the plist is mobile-owned).
