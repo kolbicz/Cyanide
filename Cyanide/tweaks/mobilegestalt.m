@@ -11,9 +11,9 @@
 //  - Turning a tweak off puts back the device's original value instead of
 //    deleting the key, and a capability the device already has is shown as
 //    built in rather than offered.
-//  - The file is replaced with its owner and mode kept (temp file + rename,
-//    as for Supervision), and every write keeps a dated backup of the file as
-//    it was, next to the untouched original.
+//  - The MobileGestalt cache is updated in place so its inode-bound metadata
+//    is preserved. Every write keeps a dated backup, verifies the bytes written,
+//    and rolls back in place on failure.
 //  - The CacheData offsets come from the OTA blocker's lookup, which checks
 //    every step instead of asserting.
 //
@@ -26,6 +26,7 @@
 #import <errno.h>
 #import <fcntl.h>
 #import <sys/stat.h>
+#import <string.h>
 #import <sys/utsname.h>
 #import <unistd.h>
 
@@ -574,92 +575,186 @@ static bool mg_restore_dir_mode(const char *dir, mode_t mode)
     return true;
 }
 
-static bool mg_write_all(int fd, NSData *data)
+static bool mg_pwrite_all(int fd, NSData *data)
 {
     const uint8_t *bytes = data.bytes;
     NSUInteger total = 0;
     while (total < data.length) {
-        ssize_t n = write(fd, bytes + total, data.length - total);
+        ssize_t n = pwrite(fd, bytes + total, data.length - total, (off_t)total);
         if (n < 0 && errno == EINTR) continue;
+        if (n == 0) errno = EIO;
         if (n <= 0) return false;
         total += (NSUInteger)n;
     }
     return true;
 }
 
-// Temp file + rename, with the original owner and mode. The folder is widened
-// only if this app can't write it, and narrowed again afterwards (recorded
-// first, so an interrupted write is undone next time). Same as Supervision.
-static bool mg_replace_file(NSData *data)
+static bool mg_sync_fd(int fd)
+{
+#ifdef F_FULLFSYNC
+    if (fcntl(fd, F_FULLFSYNC) == 0) return true;
+#endif
+    return fsync(fd) == 0;
+}
+
+static bool mg_readback_matches(int fd, NSData *expected)
+{
+    const uint8_t *bytes = expected.bytes;
+    uint8_t buffer[4096];
+    NSUInteger total = 0;
+    while (total < expected.length) {
+        size_t want = (size_t)MIN((NSUInteger)sizeof(buffer), expected.length - total);
+        ssize_t n = pread(fd, buffer, want, (off_t)total);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0 || memcmp(buffer, bytes + total, (size_t)n) != 0) return false;
+        total += (NSUInteger)n;
+    }
+
+    // Confirm the descriptor ends exactly where the expected payload ends,
+    // without trusting stat metadata that may be synthetic under the exploit.
+    uint8_t extra = 0;
+    for (;;) {
+        ssize_t n = pread(fd, &extra, 1, (off_t)expected.length);
+        if (n < 0 && errno == EINTR) continue;
+        return n == 0;
+    }
+}
+
+static bool mg_restore_fd(int fd, NSData *original)
+{
+    bool ok = true;
+
+    if (!mg_pwrite_all(fd, original)) {
+        printf("[MG] rollback pwrite failed errno=%d\n", errno);
+        ok = false;
+    }
+
+    // Always try to restore the original length, even if rewriting the bytes
+    // failed part-way (for example after ENOSPC).
+    if (ftruncate(fd, (off_t)original.length) != 0) {
+        printf("[MG] rollback truncate failed errno=%d\n", errno);
+        ok = false;
+    }
+
+    if (!mg_sync_fd(fd)) {
+        printf("[MG] rollback sync failed errno=%d\n", errno);
+        ok = false;
+    }
+
+    if (!mg_readback_matches(fd, original)) {
+        printf("[MG] rollback readback verification failed\n");
+        ok = false;
+    }
+
+    return ok;
+}
+
+// MobileGestalt must keep its original inode: replacing it with a temp file
+// also replaces inode-bound metadata such as its Data Protection class. Write
+// the already-validated bytes directly to the existing file instead. Do not
+// pre-truncate; if the new plist is shorter, trim the old tail only after the
+// full payload has been written. A failed write is rolled back on the same fd.
+//
+// Older Cyanide builds temporarily widened the parent directory for temp-file
+// replacement. Heal a recorded interrupted write once, but new writes no longer
+// need to modify the directory at all.
+static bool mg_write_file_in_place(NSData *data, NSData *original)
 {
     NSString *path = MG_CACHE_PATH;
     NSString *dirPath = path.stringByDeletingLastPathComponent;
     const char *dir = dirPath.fileSystemRepresentation;
-    NSString *temp = [path stringByAppendingString:@".cyanide.tmp"];
 
     NSNumber *pending = [NSUserDefaults.standardUserDefaults objectForKey:kMGDirRestoreDefaultsKey];
-    if ([pending isKindOfClass:NSNumber.class] && !mg_restore_dir_mode(dir, (mode_t)pending.unsignedIntValue))
-        return false;
-
-    struct stat dirStat = {0}, fileStat = {0};
-    if (stat(dir, &dirStat) != 0 || stat(path.fileSystemRepresentation, &fileStat) != 0) {
-        printf("[MG] stat failed errno=%d\n", errno);
-        return false;
-    }
-    mode_t finalMode = fileStat.st_mode & 07777;
-    printf("[MG] folder uid=%u mode=%o; file uid=%u gid=%u mode=%o\n", dirStat.st_uid, dirStat.st_mode & 07777,
-           fileStat.st_uid, fileStat.st_gid, finalMode);
-
-    bool widened = false;
-    if (access(dir, W_OK | X_OK) != 0) {
-        mode_t writable = (dirStat.st_mode | S_IWOTH | S_IXOTH) & 07777;
-        [NSUserDefaults.standardUserDefaults setObject:@(dirStat.st_mode & 07777) forKey:kMGDirRestoreDefaultsKey];
-        (void)vnode_apfs_chmod(dir, writable);
-        if (!mg_mode_is(dir, writable)) {
-            printf("[MG] widening the folder failed\n");
-            (void)mg_restore_dir_mode(dir, dirStat.st_mode);
+    if ([pending isKindOfClass:NSNumber.class]) {
+        mode_t oldMode = (mode_t)(pending.unsignedIntValue & 07777);
+        if (oldMode == 0) {
+            // Some exploit-backed stat calls can report synthetic zero metadata.
+            // Never replay that as a real directory mode.
+            printf("[MG] discarding invalid legacy folder mode 0\n");
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:kMGDirRestoreDefaultsKey];
+        } else if (!mg_restore_dir_mode(dir, oldMode)) {
             return false;
         }
-        widened = true;
+    }
+
+    if (data.length == 0 || original.length == 0) {
+        printf("[MG] refusing empty in-place write\n");
+        return false;
+    }
+
+    int fd = open(path.fileSystemRepresentation, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) {
+        printf("[MG] open cache failed errno=%d\n", errno);
+        return false;
+    }
+
+    struct stat opened = {0};
+    struct stat pathBefore = {0};
+    if (fstat(fd, &opened) != 0 || !S_ISREG(opened.st_mode)) {
+        printf("[MG] fstat cache failed errno=%d\n", errno);
+        close(fd);
+        return false;
+    }
+    if (stat(path.fileSystemRepresentation, &pathBefore) != 0 ||
+        pathBefore.st_dev != opened.st_dev || pathBefore.st_ino != opened.st_ino) {
+        printf("[MG] cache path changed while opening; refusing write\n");
+        close(fd);
+        return false;
     }
 
     bool ok = false;
-    int fd = -1;
+    bool touched = false;
     do {
-        unlink(temp.fileSystemRepresentation);
-        fd = open(temp.fileSystemRepresentation, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) { printf("[MG] open temp failed errno=%d\n", errno); break; }
-        if (!mg_write_all(fd, data)) { printf("[MG] write failed errno=%d\n", errno); break; }
-        if (fchmod(fd, finalMode) != 0) printf("[MG] fchmod temp %o errno=%d; trying the kernel route\n", finalMode, errno);
-        if (fsync(fd) != 0) { printf("[MG] fsync failed errno=%d\n", errno); break; }
-        int closeRC = close(fd);
-        fd = -1;
-        if (closeRC != 0) { printf("[MG] close failed errno=%d\n", errno); break; }
-        struct stat tempStat = {0};
-        if (stat(temp.fileSystemRepresentation, &tempStat) != 0) break;
-        if ((tempStat.st_uid != fileStat.st_uid || tempStat.st_gid != fileStat.st_gid) &&
-            vnode_apfs_chown(temp.fileSystemRepresentation, fileStat.st_uid, fileStat.st_gid) != 0) {
-            printf("[MG] chown temp failed\n");
+        // The bytes backed up by the caller must still be the bytes on this
+        // descriptor. Refuse to overwrite if another process changed the
+        // cache between validation/backup and opening it here.
+        if (!mg_readback_matches(fd, original)) {
+            printf("[MG] cache changed before write; refusing stale overwrite\n");
             break;
         }
-        if (!mg_mode_is(temp.fileSystemRepresentation, finalMode) &&
-            chmod(temp.fileSystemRepresentation, finalMode) != 0 &&
-            vnode_apfs_chmod(temp.fileSystemRepresentation, finalMode) != 0 &&
-            !mg_mode_is(temp.fileSystemRepresentation, finalMode)) {
-            printf("[MG] chmod temp to %o failed\n", finalMode);
+
+        touched = true;
+        if (!mg_pwrite_all(fd, data)) {
+            printf("[MG] pwrite failed errno=%d\n", errno);
             break;
         }
-        if (rename(temp.fileSystemRepresentation, path.fileSystemRepresentation) != 0) {
-            printf("[MG] rename failed errno=%d\n", errno);
+
+        if (data.length < original.length && ftruncate(fd, (off_t)data.length) != 0) {
+            printf("[MG] tail truncate failed errno=%d\n", errno);
             break;
         }
-        printf("[MG] wrote the cache (%lu bytes)\n", (unsigned long)data.length);
+
+        if (!mg_sync_fd(fd)) {
+            printf("[MG] sync failed errno=%d\n", errno);
+            break;
+        }
+
+        if (!mg_readback_matches(fd, data)) {
+            printf("[MG] readback verification failed\n");
+            break;
+        }
+
+        struct stat pathAfter = {0};
+        if (stat(path.fileSystemRepresentation, &pathAfter) != 0 ||
+            pathAfter.st_dev != opened.st_dev || pathAfter.st_ino != opened.st_ino) {
+            printf("[MG] cache path changed during write; refusing success\n");
+            break;
+        }
+
+        printf("[MG] wrote the cache in place (%lu bytes, inode=%llu)\n",
+               (unsigned long)data.length, (unsigned long long)opened.st_ino);
         ok = true;
     } while (0);
 
-    if (fd >= 0) close(fd);
-    if (!ok) unlink(temp.fileSystemRepresentation);
-    if (widened && !mg_restore_dir_mode(dir, dirStat.st_mode)) ok = false;
+    if (!ok && touched) {
+        if (mg_restore_fd(fd, original))
+            printf("[MG] restored the previous cache after write failure\n");
+        else
+            printf("[MG] WARNING: restoring the previous cache failed\n");
+    }
+
+    if (close(fd) != 0)
+        printf("[MG] close cache warning errno=%d\n", errno);
     return ok;
 }
 
@@ -710,7 +805,7 @@ static BOOL mg_write_data_checked(NSDictionary *plist, NSString **error)
         if (error) *error = @"The current cache could not be backed up, so nothing was written. Check free space and try again.";
         return NO;
     }
-    if (!mg_replace_file(data)) {
+    if (!mg_write_file_in_place(data, current)) {
         if (error) *error = @"Writing the cache failed. See the [MG] lines in the log.";
         return NO;
     }
