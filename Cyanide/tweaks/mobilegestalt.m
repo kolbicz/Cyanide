@@ -41,6 +41,7 @@ static NSString * const kMGRegionCodeKey = @"h63QSdBCiT/z0WU6rdQv6Q";
 static NSString * const kMGRegionInfoKey = @"zHeENZu+wbg7PUprwNwBWg";
 // Folder mode to put back if a write that widened it was interrupted.
 static NSString * const kMGDirRestoreDefaultsKey = @"MobileGestaltDirModeRestore";
+static NSString * const kMGFileRestoreDefaultsKey = @"MobileGestaltFileModeRestore";
 static const NSUInteger kMGMaxBackups = 10;
 
 static const char *kMGIPadUIKeys[] = {
@@ -658,7 +659,7 @@ static bool mg_restore_fd(int fd, NSData *original)
 // Older Cyanide builds temporarily widened the parent directory for temp-file
 // replacement. Heal a recorded interrupted write once, but new writes no longer
 // need to modify the directory at all.
-static bool mg_write_file_in_place(NSData *data, NSData *original)
+static bool mg_write_file_in_place_unchecked(NSData *data, NSData *original)
 {
     NSString *path = MG_CACHE_PATH;
     NSString *dirPath = path.stringByDeletingLastPathComponent;
@@ -755,6 +756,73 @@ static bool mg_write_file_in_place(NSData *data, NSData *original)
 
     if (close(fd) != 0)
         printf("[MG] close cache warning errno=%d\n", errno);
+    return ok;
+}
+
+// Puts back the cache file's own mode after a widened write. The same file
+// (inode) is kept throughout, so only its mode bits change, never its
+// protection class or owner.
+static bool mg_restore_file_mode(const char *path, mode_t mode)
+{
+    if (!mg_mode_is(path, mode)) (void)vnode_apfs_chmod(path, mode);
+    if (!mg_mode_is(path, mode)) {
+        printf("[MG] restoring the cache's mode %o failed; retried next time\n", mode & 07777);
+        return false;
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kMGFileRestoreDefaultsKey];
+    return true;
+}
+
+// The in-place write needs the cache itself to be writable by this app. If it
+// isn't, its mode is widened through the kernel for the write and narrowed
+// again afterwards. The original mode is recorded first, so an interrupted
+// write is undone on the next save.
+static bool mg_write_file_in_place(NSData *data, NSData *original)
+{
+    const char *path = MG_CACHE_PATH.fileSystemRepresentation;
+
+    NSNumber *pending = [NSUserDefaults.standardUserDefaults objectForKey:kMGFileRestoreDefaultsKey];
+    if ([pending isKindOfClass:NSNumber.class]) {
+        mode_t oldMode = (mode_t)(pending.unsignedIntValue & 07777);
+        if (oldMode == 0) {
+            printf("[MG] discarding invalid recorded cache mode 0\n");
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:kMGFileRestoreDefaultsKey];
+        } else if (!mg_restore_file_mode(path, oldMode)) {
+            return false;
+        }
+    }
+
+    if (access(path, R_OK | W_OK) == 0)
+        return mg_write_file_in_place_unchecked(data, original);
+    if (errno != EACCES && errno != EPERM) {
+        printf("[MG] cache not accessible errno=%d\n", errno);
+        return false;
+    }
+
+    struct stat st = {0};
+    if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        printf("[MG] stat cache failed errno=%d\n", errno);
+        return false;
+    }
+    mode_t mode = st.st_mode & 07777;
+    if (mode == 0) {
+        printf("[MG] cache reports mode 0; refusing to widen it\n");
+        return false;
+    }
+    mode_t writable = mode | S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH;
+    printf("[MG] cache uid=%u gid=%u mode=%o is not writable; widening to %o for the write\n",
+           st.st_uid, st.st_gid, mode, writable);
+
+    [NSUserDefaults.standardUserDefaults setObject:@(mode) forKey:kMGFileRestoreDefaultsKey];
+    (void)vnode_apfs_chmod(path, writable);
+    if (!mg_mode_is(path, writable) || access(path, R_OK | W_OK) != 0) {
+        printf("[MG] widening the cache's mode failed errno=%d\n", errno);
+        (void)mg_restore_file_mode(path, mode);
+        return false;
+    }
+
+    bool ok = mg_write_file_in_place_unchecked(data, original);
+    if (!mg_restore_file_mode(path, mode)) ok = false;
     return ok;
 }
 
