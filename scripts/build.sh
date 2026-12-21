@@ -197,6 +197,11 @@ if [ -z "$VERSION" ]; then
     exit 1
 fi
 
+# Stamp the packaging time into Info.plist: __DATE__ only changes when the
+# file using it is recompiled, so incremental builds logged stale dates.
+/usr/libexec/PlistBuddy -c "Delete :CyanideBuildDate" "$APP_PATH/Info.plist" >/dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Add :CyanideBuildDate string $(date -u '+%Y-%m-%d %H:%M:%S UTC')" "$APP_PATH/Info.plist"
+
 IPA_OUT="$PWD/build/${IPA_PREFIX}-${VERSION}.ipa"
 IPA_BASENAME="$(basename "$IPA_OUT")"
 LATEST_BASENAME="$(basename "$IPA_LATEST")"

@@ -18052,7 +18052,15 @@ didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls
     NSMutableArray *items = [NSMutableArray array];
     NSURL *copy = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"Cyanide-live-%@.log", stamp]];
     if ([fm copyItemAtURL:live toURL:copy error:nil]) [items addObject:copy];
-    if ([fm fileExistsAtPath:previous.path]) {
+    // The previous file is what the 4 MB rotation pushed out of live.log.
+    // Only send it when it can still matter: it was written in the last day,
+    // or live.log is still short (so the recent history is split across both).
+    NSDictionary *prevAttrs = [fm attributesOfItemAtPath:previous.path error:nil];
+    NSDictionary *liveAttrs = [fm attributesOfItemAtPath:live.path error:nil];
+    NSDate *prevModified = prevAttrs.fileModificationDate;
+    BOOL prevRecent = prevModified && -prevModified.timeIntervalSinceNow < 24 * 60 * 60;
+    BOOL liveShort = liveAttrs && liveAttrs.fileSize < 512 * 1024;
+    if (prevAttrs && (prevRecent || liveShort)) {
         NSURL *copyPrev = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"Cyanide-live-%@-previous.log", stamp]];
         if ([fm copyItemAtURL:previous toURL:copyPrev error:nil]) [items addObject:copyPrev];
     }

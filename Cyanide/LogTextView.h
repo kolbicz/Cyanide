@@ -11,6 +11,11 @@
 @interface LogTextView : UITextView
 @end
 
+// "2026-12-19 10:22:05 UTC, binary 1A2B…" — when the IPA was packaged (from
+// Info.plist, stamped by scripts/build.sh) plus the executable's LC_UUID,
+// which identifies the exact binary. Falls back to "unknown date" for builds
+// made outside scripts/build.sh.
+const char *cyanide_build_stamp(void);
 void log_init(void);
 void log_write(const char *msg);
 void log_write_raw_no_timestamp(const char *msg);

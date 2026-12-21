@@ -20,6 +20,38 @@
 #include <sys/utsname.h>
 #include <time.h>
 #import "kexploit/machine_info.h"
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+
+const char *cyanide_build_stamp(void)
+{
+    static char stamp[128];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *date = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CyanideBuildDate"];
+        if (![date isKindOfClass:NSString.class] || date.length == 0) date = @"unknown date";
+
+        char uuid[40] = "unknown";
+        const struct mach_header_64 *mh = (const struct mach_header_64 *)_dyld_get_image_header(0);
+        if (mh && mh->magic == MH_MAGIC_64) {
+            const uint8_t *p = (const uint8_t *)(mh + 1);
+            for (uint32_t i = 0; i < mh->ncmds; i++) {
+                const struct load_command *lc = (const struct load_command *)p;
+                if (lc->cmd == LC_UUID) {
+                    const uint8_t *u = ((const struct uuid_command *)lc)->uuid;
+                    snprintf(uuid, sizeof(uuid),
+                             "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X",
+                             u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+                             u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+                    break;
+                }
+                p += lc->cmdsize;
+            }
+        }
+        snprintf(stamp, sizeof(stamp), "%s, binary %s", date.UTF8String, uuid);
+    });
+    return stamp;
+}
 
 // 10000 x 2560 B = ~25 MB of static ring (was 50000 lines = ~128 MB). Full
 // history is in the chain-*.log / live.log files; the ring only backs the view.
@@ -104,9 +136,9 @@ static void live_log_open_if_needed(void) {
         time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
         fprintf(live_log_file,
                 "\n# --- Cyanide live log opened %04d-%02d-%02d %02d:%02d:%02d "
-                "(built %s %s, round54) ---\n",
+                "(built %s, round54) ---\n",
                 tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
-                tm.tm_hour, tm.tm_min, tm.tm_sec, __DATE__, __TIME__);
+                tm.tm_hour, tm.tm_min, tm.tm_sec, cyanide_build_stamp());
         fflush(live_log_file);
     }
 }
