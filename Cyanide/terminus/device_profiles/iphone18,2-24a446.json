@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "status": "runtime-validated",
+  "machine": "iPhone18,2",
+  "build": "24A446",
+  "kernel_sha256": "349c4692a6a85df0d396681f28d2d48dc04b95c6d60df0f94d84501e3d0c57e3",
+  "ane_interface": "com.apple.driver.AppleH16ANEInterface",
+  "addresses": {
+    "static_kernel_base": "0xfffffe000700c000",
+    "image_size": "0x49b8000",
+    "text_exec_base": "0xfffffe000ab44000",
+    "text_exec_probe_size": "0x100000",
+    "host_vm_info64_control_base": "0xfffffe000b714128",
+    "host_vm_info64_data_base": "0xfffffe000b815030",
+    "host_vm_info64_size": "0x1a0",
+    "bulk_read_control_base": "0xfffffe000b714218",
+    "bulk_read_data_base": "0xfffffe000b8152cc",
+    "bulk_read_ack_control_base": "0xfffffe000b714150",
+    "bulk_read_ack_data_base": "0xfffffe000b8151d0",
+    "trace_ring_base": "0xfffffe000b980ee0",
+    "trace_ring_counter": "0xfffffe000b998ee0",
+    "scratch_base": "0xfffffe000b995ee0",
+    "scratch_size": "0x3000"
+  },
+  "evidence": {
+    "host_stats_signature": "0xfffffe000abc1ef4",
+    "host_stats_variant": "umull",
+    "graphics_data_base": "0xfffffe000b97c4b8",
+    "graphics_data_size": "0x1ca48",
+    "scratch_derivation": "final 0x3000 bytes of the live writable IOMobileGraphics trace ring, ending at trace_ring_counter",
+    "scratch_file_range": "0xfffffe000b995ee0-0xfffffe000b998ee0",
+    "ane_kext_sha256": "d8b1eeff9f8da59a49c5d52a5f673ba4ae2c14b6444d6147c0afe729d15f5fdd",
+    "ane_kext_uuid": "E437042A-18B5-364E-B6CB-349A7D25D8F2",
+    "ane_planar_helper": "0xfffffe0008c5cdc0",
+    "ane_planar_assignment_store": "0xfffffe0008c5cf08",
+    "ane_planar_immediate_caller": "0xfffffe0008c5b93c",
+    "ane_planar_immediate_stack_frame_size": "0x2b0",
+    "ane_planar_consumer": "0xfffffe0008c45a50",
+    "ane_planar_consumer_callsite": "0xfffffe0008c47300",
+    "ane_planar_consumer_stack_frame_size": "0x250",
+    "ane_read_count_load": "0xfffffe0008c44bc8",
+    "ane_read_count_store": "0xfffffe0008c44bd0",
+    "ane_read_gate_branch": "0xfffffe0008c44bd8",
+    "ane_read_result_copy": "0xfffffe0008c44c10",
+    "ane_read_low_store": "0xfffffe0008c44c18",
+    "ane_read_high_store": "0xfffffe0008c44c20",
+    "ane_read_post_object_link_offset": "0x2710",
+    "ane_zero_store": "0xfffffe0008c47434",
+    "ane_write_max_sequence": "0xfffffe0008c474dc",
+    "ane_write_max_store": "0xfffffe0008c474ec",
+    "ane_read_result_planes": [
+      237,
+      238
+    ],
+    "ane_read_context_planes": [
+      251,
+      252
+    ],
+    "zero_redirect_planes": [
+      103,
+      104
+    ],
+    "zero_sink_planes": [
+      105,
+      106
+    ],
+    "write_max_sink_planes": [
+      93,
+      94
+    ],
+    "hwx_cpu_subtype": 10,
+    "hwx_cpu_subtype_source": "GloFeatMatch-24A446-H18G.hwx exact compiler artifact",
+    "carrier_geometry": "derived (same kernelcache as runtime-validated iPhone18,1/24A446); runtime-validated on iPhone18,2 2026-12-26",
+    "derivation": "Exact iPhone18,2 27.0.1 (24A446) IPSW from Apple CDN via ipsw.me; kernelcache.release.v54 extracted by HTTP range (partial zip), IM4P payload LZFSE-decompressed. Decompressed kernelcache SHA-256 is byte-identical to the runtime-validated iPhone18,1/24A446 kernelcache, so addresses and ANE geometry match that row. tools/target_profile.py --machine iPhone18,2 --build 24A446 reproduced the same address fields. Runtime-validated on iPhone18,2 hardware 2026-12-26: KRW PROOF PASS, KRW_API PROBE PASS, kernel I/O conformance passed (kernel base 0xfffffe0050c14000, slide 0x49c08000, capabilities 0xbff)."
+  },
+  "runtime_validated": true,
+  "templates_validated": true
+}

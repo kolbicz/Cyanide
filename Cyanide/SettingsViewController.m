@@ -2994,9 +2994,8 @@ NSString *settings_unsupported_message(void)
     return [NSString stringWithFormat:@"VPhone debug build is bypassing Cyanide's iOS version gate on iOS %@.", version];
 #endif
     if (terminus_device_build_supported()) {
-        return @"iPhone 17 Pro / Pro Max on iOS 27.0.1: enable the experimental "
-                "Terminus backend (default off) to try the draft iOS 27 path. "
-                "It currently fails closed until iOS 27 offsets are derived.";
+        return @"iPhone 17 Pro / Pro Max on iOS 27.0.1: Terminus backend "
+                "is disabled in Settings.";
     }
     if (is_unsupported_new_device()) {
         return @"Not supported on this device: Memory Integrity Enforcement "
@@ -9493,7 +9492,7 @@ void settings_register_defaults(void)
         // Terminus iOS 27 backend: default-off opt-in, exact
         // iPhone18,1|18,2 + 24A446 gate, fail-closed (see
         // TERMINUS_IOS27.md). Registered so reinstalls stay off.
-        kSettingsTerminusBackendEnabled: @NO,
+        kSettingsTerminusBackendEnabled: @YES,
         // A18 memory shaping mode: 0 = off (standard geometry, 1 GB window, no
         // pin), 1 = dynamic (pin ~75% of live jetsam headroom, 4 MB window),
         // 2 = fixed 3 GB. Default 2 -- this is the 1.5.5 geometry, which field

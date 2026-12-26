@@ -1,10 +1,9 @@
 # Terminus backend draft (iOS 27.0.1)
 
-**Draft / RFC — not ready to merge or run.** This adds a fail-closed
-skeleton for a Terminus (ANE HWX) kernel R/W backend so the iOS 27
-work can be reviewed in pieces. Nothing here changes behavior on any
-currently supported device, and on the gated devices the backend
-refuses to initialize until the TODOs below are done.
+**Personal fork build (sourabhbeni/Cyanide-iOS27, branch terminus-ios27).**
+Terminus sources are vendored under `Cyanide/terminus/` and the backend
+is ON by default on the exact gate below. Upstream PR remains draft.
+Untested in Cyanide on hardware until the owner runs it.
 
 Author has no Xcode available: **this is not compile-verified**, and
 the Cyanide integration is **untested on hardware**. The Terminus
