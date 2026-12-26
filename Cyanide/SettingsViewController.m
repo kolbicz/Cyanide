@@ -21,6 +21,7 @@
 #import "VPhoneDebug.h"
 #import "kexploit/kexploit_opa334.h"
 #import "kexploit/offsets.h"
+#import "kexploit/terminus_bridge.h"
 #import "kexploit/krw.h"
 #import "tweaks/sbcustomizer.h"
 #import "tweaks/location_services.h"
@@ -2967,6 +2968,12 @@ BOOL settings_device_supported(void)
     // iPhone 17 and newer (A19 / A19 Pro) and the M5 iPad Pro: Memory Integrity
     // Enforcement blocks the exploit, so refuse up front rather than failing
     // later with no explanation.
+    // Terminus draft backend: the only supported path on iPhone18,1|18,2,
+    // and only when the user opted in on exactly iOS 27.0.1 (24A446).
+    // It still fails closed in terminus_bridge_run() until the iOS 27
+    // offsets are derived; this gate only stops the blanket refusal.
+    if (terminus_backend_selected()) return YES;
+
     if (is_unsupported_new_device()) return NO;
 
     BOOL ios17to18 =
@@ -2986,6 +2993,11 @@ NSString *settings_unsupported_message(void)
 #if CYANIDE_VPHONE_DEBUG
     return [NSString stringWithFormat:@"VPhone debug build is bypassing Cyanide's iOS version gate on iOS %@.", version];
 #endif
+    if (terminus_device_build_supported()) {
+        return @"iPhone 17 Pro / Pro Max on iOS 27.0.1: enable the experimental "
+                "Terminus backend (default off) to try the draft iOS 27 path. "
+                "It currently fails closed until iOS 27 offsets are derived.";
+    }
     if (is_unsupported_new_device()) {
         return @"Not supported on this device: Memory Integrity Enforcement "
                 "(iPhone 17 and newer, M5 iPad Pro) blocks the kernel exploit "
@@ -9478,6 +9490,10 @@ void settings_register_defaults(void)
         // path (~4/7). Interleave+reverse-scan (approach A) pins the find to the
         // mapping tail but has not measured a better panic rate, so it is opt-in.
         kSettingsA18Interleave:      @NO,
+        // Terminus iOS 27 backend: default-off opt-in, exact
+        // iPhone18,1|18,2 + 24A446 gate, fail-closed (see
+        // TERMINUS_IOS27.md). Registered so reinstalls stay off.
+        kSettingsTerminusBackendEnabled: @NO,
         // A18 memory shaping mode: 0 = off (standard geometry, 1 GB window, no
         // pin), 1 = dynamic (pin ~75% of live jetsam headroom, 4 MB window),
         // 2 = fixed 3 GB. Default 2 -- this is the 1.5.5 geometry, which field
@@ -14584,6 +14600,8 @@ static NSUInteger settings_tab_index_for_title(UITabBarController *tab, NSString
         @{ @"kind": @"a18shape", @"key": kSettingsA18MemoryShaping, @"peV1Only": @YES, @"a18Only": @YES, @"title": @"A18 memory shaping" },
         @{ @"key": kSettingsA18BoundedSearch, @"peV1Only": @YES, @"a18Only": @YES, @"title": @"A18 bounded search",
            @"subtitle": @"On stops after 4 search passes and reports a clean retry instead of grinding — which can otherwise end in an aperture panic on a device that never lands the PCB. On (default) stops; Off (legacy, matches 1.5.5) grinds until the exploit acquires. A18/M4 only; effective on the next fresh chain run." },
+        @{ @"key": kSettingsTerminusBackendEnabled, @"title": @"Terminus backend (iOS 27, experimental)",
+           @"subtitle": @"Draft ANE kernel R/W backend for iPhone 17 Pro / Pro Max on iOS 27.0.1 (24A446) only. Off by default. Currently fails closed: iOS 27 struct/RemoteCall offsets are not derived yet, so enabling it only exercises the gate and logging. SPTM-limited features stay blocked." },
         @{ @"key": kSettingsRunAutoRetry, @"title": @"Auto-retry failed chain runs",
            @"subtitle": @"On re-runs the chain automatically when the exploit misses, up to the attempt cap below — the progress screen just keeps spinning until it lands or the cap is hit. Never retries a wedged injection. Every attempt is an independent panic dice roll, so the cap bounds your exposure per tap." },
         @{ @"kind": @"stepper", @"key": kSettingsRunAutoRetryMaxAttempts, @"title": @"Auto-retry attempt cap",

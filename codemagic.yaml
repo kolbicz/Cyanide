@@ -1,0 +1,28 @@
+# Codemagic CI: unsigned Cyanide IPA.
+#
+# Uses the repo's own packaging (./build.sh -> scripts/build.sh):
+# xcodebuild scheme "Cyanide", Release, arm64e, code signing disabled,
+# then Payload/*.app is zipped into build/Cyanide-<version>.ipa
+# (plus a build/Cyanide.ipa symlink). Sideload tooling
+# (AltStore / TrollStore / Sideloadly) does its own signing.
+#
+# Xcode 27.2 is selected so the iOS 27 SDK is available for the
+# Terminus draft backend; the app's deployment target stays 16.0.
+workflows:
+  cyanide-ipa:
+    name: Cyanide IPA (unsigned)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 27.2
+    scripts:
+      - name: Show toolchain
+        script: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+      - name: Build unsigned IPA
+        script: |
+          bash ./build.sh
+          ls -la build/
+    artifacts:
+      - build/*.ipa
