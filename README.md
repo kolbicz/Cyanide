@@ -46,6 +46,7 @@ the Cache Cleaner deletes what you select.
 | --- | --- |
 | **SBCustomizer** | Custom dock, grid, app placement, and page counts |
 | **Home Layout Extras** | Extra home/dock padding and per-icon scaling |
+| **Cylinder** (iOS 18) | All 62 of Cylinder's page effects and nine more, played as you swipe between home screen pages |
 | **Hide Home Bar** | Hide the bottom home indicator |
 
 ### SpringBoard
@@ -407,6 +408,8 @@ iOS/iPadOS 18.7.2 and 26.1. Later builds are outside this kernel exploit window.
   LiveWP ports.
 - Banana ([`hxhlb/cyanide`](https://github.com/hxhlb/cyanide)): iPad Dock, ported with changes for iOS 18 and a separate App Library for the Dock.
 - [`tomt000`](https://github.com/tomt000): [Dynamic Stage](https://havoc.app/package/dynamicstage) — the original Stage Manager-for-iPhone tweak whose split-view + scene-hosting design Dynamic Stage Lite re-implements over RemoteCall.
+- [Cylinder](https://github.com/rweichler/cylinder) by Reed Weichler and [Cylinder-Reborn](https://github.com/ryannair05/Cylinder-Reborn) by Ryan Nair (MIT): the effect scripts Cylinder plays, by Beta382, cylgom, gertab, JGTweaks, KnifeOfPi, Qaanol, r_idn, rweichler, supermamon and ViktorX11. Playing them from the scroll position is an idea of [`ossieandco`](https://github.com/Ping-2o/lara-f2/pull/238) (lara-f2).
+- [Lua](https://www.lua.org) 5.5.1 by Lua.org, PUC-Rio (MIT): runs those scripts.
 
 ### UI inspiration
 
@@ -445,6 +448,9 @@ This repository is licensed under **AGPL-3.0**. See `LICENSE`.
 The NSBar, NiceBar Lite, SnowBoard Lite, and LiveWP ports adapt AGPL-3.0 code
 from [`d1y/cyanide-ios`](https://github.com/d1y/cyanide-ios) and remain in the
 AGPL-covered tree.
+
+Cylinder's effect scripts and Lua are under the **MIT License**:
+[Cylinder](Cyanide/LICENSE-Cylinder), [Lua](Cyanide/LICENSE-Lua).
 
 ## JavaScript Tweaks
 

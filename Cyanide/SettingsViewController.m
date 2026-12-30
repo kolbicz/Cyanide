@@ -52,6 +52,8 @@
 #import "tweaks/switcher_autoclose.h"
 #import "AppPickerViewController.h"
 #import "tweaks/hide_home_bar.h"
+#import "tweaks/cylinder.h"
+#import "CylinderEffectsViewController.h"
 #import "tweaks/QuickLoader.h"
 #import "tweaks/RepoTweaks.h"
 #import "tweaks/sb_materials.h"
@@ -603,6 +605,8 @@ NSString * const kSettingsFloatingDockEnabled = @"FloatingDockEnabled";
 NSString * const kSettingsLockedPreviewsEnabled = @"LockedPreviewsEnabled";
 NSString * const kSettingsSwitcherAutoCloseEnabled = @"SwitcherAutoCloseEnabled";
 NSString * const kSettingsSwitcherAutoCloseBundles = @"SwitcherAutoCloseBundles";
+NSString * const kSettingsCylinderEnabled = @"CylinderEnabled";
+NSString * const kSettingsCylinderEffect = @"CylinderEffect";
 NSString * const kSettingsInstallRightAway = @"InstallRightAway";
 NSString * const kSettingsFastLockXLiteEnabled = @"FastLockXLiteEnabled";
 static NSString * const kSettingsFastLockXLiteBlockMusic = @"FastLockXLiteBlockMusic";
@@ -988,6 +992,20 @@ static bool settings_stop_autoclose_registered(BOOL springboardWillDie)
     return autoclose_stop_in_session();
 }
 
+BOOL settings_cylinder_available(void)
+{
+    return NSProcessInfo.processInfo.operatingSystemVersion.majorVersion == 18;
+}
+
+static bool settings_stop_cylinder_registered(BOOL springboardWillDie)
+{
+    if (springboardWillDie) {
+        cylinder_forget_remote_state();
+        return false;
+    }
+    return cylinder_stop_in_session();
+}
+
 // Bundle IDs from the setting: separated by commas, spaces or new lines.
 static NSArray<NSString *> *settings_autoclose_bundles(NSUserDefaults *d)
 {
@@ -1119,6 +1137,8 @@ static void settings_each_springboard_cleanup_entry(void (^block)(const Settings
         { kSettingsLockedPreviewsEnabled, "Locked App Previews", NULL, settings_stop_lockedpreviews_registered, lockedpreviews_forget_remote_state, NULL, NO, NO },
         // BOTH NO: an observer that lives in SpringBoard on its own.
         { kSettingsSwitcherAutoCloseEnabled, "Auto-Close Switcher Cards", NULL, settings_stop_autoclose_registered, autoclose_forget_remote_state, NULL, NO, NO },
+        // BOTH NO: it runs in SpringBoard on its own.
+        { kSettingsCylinderEnabled, "Cylinder", NULL, settings_stop_cylinder_registered, cylinder_forget_remote_state, NULL, NO, NO },
         { kSettingsGravityLiteEnabled, "Gravity Lite", settings_request_gravitylite_stop, settings_stop_gravitylite_registered, gravitylite_forget_remote_state, NULL, YES, YES },
         { kSettingsThemerEnabled, "Themer", settings_request_themer_stop, settings_stop_themer_registered, themer_forget_remote_state, settings_themer_running, YES, YES },
         { kSettingsSnowBoardLiteEnabled, "SnowBoard Lite", NULL, settings_stop_themer_registered, themer_forget_remote_state, NULL, YES, YES },
@@ -1452,6 +1472,7 @@ static NSSet<NSString *> *settings_springboard_oneshot_keys(void)
             kSettingsFloatingDockEnabled,
             kSettingsLockedPreviewsEnabled,
             kSettingsSwitcherAutoCloseEnabled,
+            kSettingsCylinderEnabled,
             kSettingsDSDisableAppLibrary,
             kSettingsDSDisableIconFlyIn,
             kSettingsDSHideNewAppDots,
@@ -8414,6 +8435,29 @@ static BOOL settings_key_is_lockedpreviews(NSString *key)
     return [key isEqualToString:kSettingsLockedPreviewsEnabled];
 }
 
+static BOOL settings_key_is_cylinder(NSString *key)
+{
+    return [key isEqualToString:kSettingsCylinderEnabled] || [key isEqualToString:kSettingsCylinderEffect];
+}
+
+// It runs in SpringBoard on its own, so one apply is all there is to it.
+static bool settings_apply_cylinder(NSUserDefaults *d)
+{
+    if (!settings_cylinder_available()) return false;
+    bool ok = cylinder_apply_in_session([d stringForKey:kSettingsCylinderEffect]);
+    settings_mark_tweak_applied(kSettingsCylinderEnabled, ok && [d boolForKey:kSettingsCylinderEnabled]);
+    return ok;
+}
+
+// After icons have moved: an effect that is on belongs to where they were.
+static bool settings_refit_cylinder(NSUserDefaults *d)
+{
+    if (![d boolForKey:kSettingsCylinderEnabled] || !settings_tweak_is_applied(kSettingsCylinderEnabled)) return true;
+    bool ok = settings_apply_cylinder(d);
+    printf("[SETTINGS] Cylinder fitted to the new layout result=%d\n", ok);
+    return ok;
+}
+
 static BOOL settings_key_is_autoclose(NSString *key)
 {
     return [key isEqualToString:kSettingsSwitcherAutoCloseEnabled];
@@ -9032,6 +9076,23 @@ static void settings_schedule_live_apply_for_key(NSString *key)
         return;
     }
 
+    if (settings_key_is_cylinder(key)) {
+        // Off, or changed: not what SpringBoard has now.
+        settings_mark_tweak_applied(kSettingsCylinderEnabled, NO);
+        settings_notify_package_queue_changed_async();
+        if (!g_springboard_rc_ready) return;
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            @synchronized (settings_rc_lock()) {
+                if (settings_cleanup_in_progress() || !g_springboard_rc_ready) return;
+                const BOOL on = [d boolForKey:kSettingsCylinderEnabled];
+                bool ok = on ? settings_apply_cylinder(d) : cylinder_stop_in_session();
+                printf("[SETTINGS] live Cylinder %s result=%d\n", on ? "apply" : "stop", ok);
+            }
+            settings_notify_package_queue_changed_async();
+        });
+        return;
+    }
+
     if (settings_key_is_autoclose(key)) {
         if ([d boolForKey:kSettingsSwitcherAutoCloseEnabled] && g_springboard_rc_ready) {
             dispatch_async(dispatch_get_global_queue(0, 0), ^{
@@ -9450,6 +9511,7 @@ static void settings_schedule_live_apply_for_key(NSString *key)
             settings_mark_tweak_applied(kSettingsSBCEnabled,
                                         ok && [d boolForKey:kSettingsSBCEnabled]);
             printf("[SETTINGS] live SBC apply result=%d\n", ok);
+            settings_refit_cylinder(d);
             log_user("%s SBCustomizer settings %s live through SpringBoard.\n",
                      ok ? "[OK]" : "[WARN]",
                      ok ? "applied" : "did not apply; leaving refresh pending");
@@ -9621,6 +9683,8 @@ void settings_register_defaults(void)
         kSettingsLockedPreviewsEnabled: @NO,
         kSettingsSwitcherAutoCloseEnabled: @NO,
         kSettingsSwitcherAutoCloseBundles: @"",
+        kSettingsCylinderEnabled: @NO,
+        kSettingsCylinderEffect: @"Cube",
         kSettingsInstallRightAway: @YES,
 
         kSettingsQuickLoaderEnabled: @NO,
@@ -9855,6 +9919,8 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL runLockedPreviews = settings_enabled_tweak_should_run(d, kSettingsLockedPreviewsEnabled, springBoardPendingOnly);
             BOOL relockPreviews = !lockedPreviewsEnabled && lockedpreviews_relock_pending();
             BOOL runAutoClose = settings_enabled_tweak_should_run(d, kSettingsSwitcherAutoCloseEnabled, springBoardPendingOnly);
+            BOOL runCylinder = settings_cylinder_available() &&
+                settings_enabled_tweak_should_run(d, kSettingsCylinderEnabled, springBoardPendingOnly);
             BOOL runThemer = settings_enabled_tweak_should_run(d, kSettingsThemerEnabled, springBoardPendingOnly);
             BOOL runSnowBoardLite = settings_enabled_tweak_should_run(d, kSettingsSnowBoardLiteEnabled, springBoardPendingOnly);
             BOOL runLiveWP = settings_enabled_tweak_should_run(d, kSettingsLiveWPEnabled, springBoardPendingOnly);
@@ -9885,7 +9951,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             BOOL cleanupDisabledSpringBoardTweaks = settings_disabled_applied_springboard_cleanup_needed(d);
             NSSet<NSString *> *scopedKeys = pendingOnly ? settings_run_only_keys() : nil;
             BOOL undoDarkTweaks = settings_dark_tweaks_undo_needed(d, scopedKeys);
-            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
+            BOOL needsSpringBoardWork = runSBTools || runSBC || runDarkTweaks || runStatBar || runNSBar || runNiceBarLite || runAxonLite || runGravityLite || runLayoutExtras || restoreLayoutExtras || runAppSwitcherGrid || runFloatingDock || runLockedPreviews || relockPreviews || runAutoClose || runCylinder || runThemer || runSnowBoardLite || runLiveWP || runStageStrip || runFastLockXLite || runQuickLoader || runRepoTweaks || cleanupDisabledSpringBoardTweaks || undoDarkTweaks;
             BOOL needsSpringBoard = needsSpringBoardWork || forceSpringBoardRefresh;
 
             BOOL hasRunWork = patchSandboxExt || runPowercuff || resetPowercuff || runCarPlaySiri || needsSpringBoard;
@@ -9917,6 +9983,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runFloatingDock) total++;
             if (runLockedPreviews || relockPreviews) total++;
             if (runAutoClose) total++;
+            if (runCylinder) total++;
             if (runStageStrip) total++;
             if (runFastLockXLite) total++;
             if (runQuickLoader) total++;
@@ -9939,6 +10006,7 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
             if (runFloatingDock) [enabledTweaks addObject:@"ipad-dock"];
             if (runLockedPreviews) [enabledTweaks addObject:@"locked-previews"];
             if (runAutoClose) [enabledTweaks addObject:@"switcher-autoclose"];
+            if (runCylinder) [enabledTweaks addObject:@"cylinder"];
             if (runGravityLite) [enabledTweaks addObject:[NSString stringWithFormat:@"gravity(%ld%%)", (long)[d integerForKey:kSettingsGravityLiteMagnitudePct]]];
             if (runCarPlaySiri) [enabledTweaks addObject:@"carplay-without-siri"];
             if (runPowercuff) [enabledTweaks addObject:[NSString stringWithFormat:@"power(%@)", [d stringForKey:kSettingsPowercuffLevel] ?: @"nominal"]];
@@ -10495,6 +10563,18 @@ static void settings_run_actions_internal(BOOL pendingOnly, NSSet<NSString *> *r
                             sbcustomizer_restore_home_labels();
                         }
                         settings_mark_tweak_applied(kSettingsSBCDockLabels, wantDockLabels);
+                    }
+
+                    // After everything that moves icons: Cylinder reads where they
+                    // are, and icons that move later get no effect.
+                    if (runCylinder) {
+                        settings_progress(&step, total, "Adding page effects");
+                        bool ok = settings_apply_cylinder(d);
+                        printf("[SETTINGS] Cylinder result=%d\n", ok);
+                        if (!ok) [runWarnings addObject:@"Cylinder"];
+                    } else if ((runSBC || runLayoutExtras || restoreLayoutExtras) &&
+                               !settings_refit_cylinder(d)) {
+                        [runWarnings addObject:@"Cylinder"];
                     }
                 }
 
@@ -15266,6 +15346,29 @@ static const NSInteger kPasscodePreviewRow = 1;
     ];
 }
 
+- (NSArray<NSDictionary *> *)cylinderRows
+{
+    NSString *effect = [NSUserDefaults.standardUserDefaults stringForKey:kSettingsCylinderEffect];
+    return @[
+        @{ @"kind": @"info", @"title": cylinder_effect_summary(effect), @"subtitle": @"Plays while you swipe between home screen pages." },
+        @{ @"kind": @"button", @"title": @"Choose Effect…", @"action": @"cylinder-pick" },
+    ];
+}
+
+- (void)presentCylinderPicker
+{
+    __weak typeof(self) weakSelf = self;
+    CylinderEffectsViewController *picker = [[CylinderEffectsViewController alloc]
+        initWithSetting:[NSUserDefaults.standardUserDefaults stringForKey:kSettingsCylinderEffect]
+               onChange:^(NSString *setting) {
+            [NSUserDefaults.standardUserDefaults setObject:setting forKey:kSettingsCylinderEffect];
+            settings_note_package_configuration_changed(kSettingsCylinderEffect);
+            settings_schedule_live_apply_for_key(kSettingsCylinderEffect);
+            [weakSelf.tableView reloadData];
+        }];
+    [self.navigationController pushViewController:picker animated:YES];
+}
+
 - (void)presentSwitcherAutoClosePicker
 {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
@@ -15455,6 +15558,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         case SectionCarPlay: return self.carPlayRows;
         case SectionAutomationBanners: return self.automationBannersRows;
         case SectionSwitcherAutoClose: return self.switcherAutoCloseRows;
+        case SectionCylinder: return settings_cylinder_available() ? self.cylinderRows : @[];
         case SectionLiveWP: return self.liveWPRows;
         case SectionQuickLoader: return self.quickLoaderRows;
         case SectionRepoTweaks: return self.repoTweaksRows;
@@ -15484,6 +15588,7 @@ static const NSInteger kPasscodePreviewRow = 1;
         @{ @"title": @"App Switcher Grid",  @"icon": @"square.grid.2x2.fill",                @"color": [UIColor systemOrangeColor], @"section": @(SectionAppSwitcherGrid) },
         @{ @"title": @"iPad Dock",          @"icon": @"dock.rectangle",                      @"color": [UIColor systemBlueColor],   @"section": @(SectionFloatingDock) },
         @{ @"title": @"Auto-Close Switcher Cards", @"icon": @"rectangle.stack.badge.minus",  @"color": [UIColor systemRedColor],    @"section": @(SectionSwitcherAutoClose) },
+        @{ @"title": @"Cylinder",           @"icon": @"cube.transparent",                    @"color": [UIColor systemIndigoColor], @"section": @(SectionCylinder) },
         @{ @"title": @"Location Simulator", @"icon": @"location.fill",                       @"color": [UIColor systemGreenColor],  @"section": @(SectionLocationSim) },
         @{ @"title": @"SnowBoard Lite",     @"icon": @"square.stack.3d.up.fill",             @"color": [UIColor systemCyanColor],   @"section": @(SectionSnowBoardLite) },
         @{ @"title": @"LiveWP",             @"icon": @"play.rectangle.fill",                 @"color": [UIColor systemPurpleColor], @"section": @(SectionLiveWP) },
@@ -15721,6 +15826,10 @@ UIViewController *settings_make_daemons_viewer(void)
                 (long)major];
         }
         return @"Adds extra padding and per-icon scaling on top of the stock home/dock layout. Defaults are zero padding and 100% scale (no change). Toggle Enable on and hit Run to apply; values aren't persisted across respring.";
+    }
+    if (s == SectionCylinder) {
+        return @"Pages move in 3D while you swipe between them.\n\n"
+               @"Run Cyanide after choosing, and keep it open with the screen on until the run finishes. Run it again after adding pages or widgets, moving many icons or changing the size of the home screen grid. A respring removes it until the next run.";
     }
     if (s == SectionSwitcherAutoClose) {
         return @"When one of these apps quits, SpringBoard removes its App Switcher card, as if you had swiped it away. "
@@ -20159,6 +20268,12 @@ void cyanide_present_contact(UIViewController *host)
             }
         }
         // The number row falls through to the generic number-entry handler.
+    }
+
+    if (indexPath.section == SectionCylinder) {
+        NSDictionary *row = [self rowsForSection:indexPath.section][indexPath.row];
+        if ([row[@"action"] isEqualToString:@"cylinder-pick"]) [self presentCylinderPicker];
+        return;
     }
 
     if (indexPath.section == SectionSwitcherAutoClose) {
