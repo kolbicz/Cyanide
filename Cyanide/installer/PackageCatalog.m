@@ -428,7 +428,7 @@ static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
         Package *circleIcons = [[Package alloc] initWithIdentifier:@"com.darksword.circleicons"
                                            name:@"Circle Icons"
                                shortDescription:@"Round icons on the home screen and in the Dock"
-                                longDescription:@"Makes the app and folder icons on your home screen pages and in the Dock round. Works with SnowBoard Lite themes and Cylinder.\n\nIt is a single change: nothing keeps running afterwards. Icons you add or move later keep the usual shape until you run Cyanide again. Widgets, the App Library, search and icons inside open folders don't change.\n\nApplied in memory: a respring undoes it until the next Cyanide run."
+                                longDescription:@"Makes the app and folder icons on your home screen pages and in the Dock round. Works with SnowBoard Lite themes and Cylinder.\n\nIt is a single change: nothing keeps running afterwards. Icons you add or move later keep the usual shape until you run Cyanide again. Widgets, the App Library, search, icons inside open folders and suggested apps in an iPad's Dock don't change.\n\nApplied in memory: a respring undoes it until the next Cyanide run."
                                         version:@"1.0"
                                          author:@"kolbicz"
                                        category:@"SpringBoard"

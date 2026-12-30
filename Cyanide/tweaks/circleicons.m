@@ -20,6 +20,7 @@
 #import "circleicons.h"
 #import "cylinder_home.h"
 #import "remote_objc.h"
+#import "sb_walk.h"
 #import "themer.h"
 #import "../LogTextView.h"
 #import "../TaskRop/RemoteCall.h"
@@ -131,8 +132,17 @@ static bool circle_all(const CylHome *home, bool round, uint64_t *icons)
     uint64_t count = cyl_send(lists, "count", 0, 0);
     for (uint64_t i = 0; i < count && i < 64; i++)
         circle_collect(cyl_send(lists, "objectAtIndex:", i, 0), round, images, pictures);
-    if (r_responds(home->folderView, "dockListView"))
-        circle_collect(cyl_main(home->folderView, "dockListView", 0, 0), round, images, pictures);
+    uint64_t ownDock = r_responds(home->folderView, "dockListView") ? cyl_main(home->folderView, "dockListView", 0, 0) : 0;
+    if (r_is_objc_ptr(ownDock)) circle_collect(ownDock, round, images, pictures);
+
+    // The Dock of iPads, and of iPad Dock, is in a window of its own and doesn't
+    // say it is one. Its suggested apps are a subclass: they come and go, so
+    // they keep their shape.
+    uint64_t floating = r_class("SBFloatingDockIconListView"), docks[32];
+    int dockCount = r_is_objc_ptr(floating) ? sb_collect_views_in_windows_main(floating, docks, 32) : 0;
+    for (int i = 0; i < dockCount; i++)
+        if (docks[i] != ownDock && (cyl_send(docks[i], "isMemberOfClass:", floating, 0) & 0xff))
+            circle_collect(docks[i], round, images, pictures);
 
     *icons = cyl_send(images, "count", 0, 0);
     // A picture without rounded corners isn't SnowBoard Lite's.
