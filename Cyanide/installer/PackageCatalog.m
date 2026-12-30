@@ -121,7 +121,6 @@ static const NSInteger kSecSnowBoardLite    = SectionSnowBoardLite;
 static const NSInteger kSecLiveWP           = SectionLiveWP;
 static const NSInteger kSecLocationSim      = SectionLocationSim;
 static const NSInteger kSecAppSwitcherGrid  = SectionAppSwitcherGrid;
-static const NSInteger kSecFloatingDock     = SectionFloatingDock;
 static const NSInteger kSecFastLockXLite    = SectionFastLockXLite;
 static const NSInteger kSecQuickLoader      = SectionQuickLoader;
 static const NSInteger kSecRepoTweaks       = SectionRepoTweaks;
@@ -386,7 +385,6 @@ static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
                                            kind:PackageInstallKindToggle
                                      enabledKey:kSettingsFloatingDockEnabled
                                           isNew:YES];
-        floatingDock.settingsSection = kSecFloatingDock;
         floatingDock.unstableWarning = @"Uses SpringBoard's private Dock controllers in memory. If the Dock looks wrong, turn it off or respring.";
 
         Package *lockedPreviews = [[Package alloc] initWithIdentifier:@"com.darksword.locked-previews"
@@ -426,6 +424,18 @@ static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
                                      enabledKey:kSettingsCylinderEnabled
                                           isNew:YES];
         cylinder.settingsSection = kSecCylinder;
+
+        Package *circleIcons = [[Package alloc] initWithIdentifier:@"com.darksword.circleicons"
+                                           name:@"Circle Icons"
+                               shortDescription:@"Round icons on the home screen and in the Dock"
+                                longDescription:@"Makes the app and folder icons on your home screen pages and in the Dock round. Works with SnowBoard Lite themes and Cylinder.\n\nIt is a single change: nothing keeps running afterwards. Icons you add or move later keep the usual shape until you run Cyanide again. Widgets, the App Library, search and icons inside open folders don't change.\n\nApplied in memory: a respring undoes it until the next Cyanide run."
+                                        version:@"1.0"
+                                         author:@"kolbicz"
+                                       category:@"SpringBoard"
+                                     symbolName:@"circle.grid.3x3.fill"
+                                           kind:PackageInstallKindToggle
+                                     enabledKey:kSettingsCircleIconsEnabled
+                                          isNew:YES];
 
         // A manual tool like OTA Updates: iOS saves the setting, so a
         // queued package re-applying it every run would add nothing.
@@ -683,7 +693,7 @@ static const NSInteger kSecAutomationBanners = SectionAutomationBanners;
             carPlayWithoutSiri,
             quickLoader,
         ];
-        if (settings_cylinder_available()) list = [list arrayByAddingObject:cylinder];
+        if (settings_cylinder_available()) list = [list arrayByAddingObjectsFromArray:@[ cylinder, circleIcons ]];
     });
     NSArray<Package *> *repoPackages = [self repoPackages];
     if (repoPackages.count == 0) return list;

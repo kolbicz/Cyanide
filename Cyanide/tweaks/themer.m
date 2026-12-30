@@ -29,6 +29,14 @@ typedef struct {
     char bundle[128];
 } ThemerIconBundleEntry;
 
+// Corner radius of themed icons, as a part of their width.
+static double g_themer_corner = THEMER_CORNER;
+
+void themer_set_circular(bool circular)
+{
+    g_themer_corner = circular ? 0.5 : THEMER_CORNER;
+}
+
 static const int    kThemerMaxCache    = 512;
 static const int    kThemerMaxIconBundleCache = 512;
 static const size_t kThemerMaxPngBytes = THEMER_MAX_ICON_BYTES;   // 256 KB hard cap per icon
@@ -1016,7 +1024,7 @@ static bool themer_pin_dynamic_overlay(uint64_t iconView, uint64_t image,
     uint64_t layer = r_responds_main(overlay, "layer")
         ? r_msg2_main(overlay, "layer", 0, 0, 0, 0) : 0;
     if (r_is_objc_ptr(layer)) {
-        double radius = bounds.w > 1.0 ? bounds.w * 0.225 : 15.0;
+        double radius = bounds.w > 1.0 ? bounds.w * g_themer_corner : 15.0;
         if (r_responds_main(layer, "setCornerRadius:")) {
             r_msg2_main_raw(layer, "setCornerRadius:",
                 &radius, sizeof(radius),
@@ -1397,7 +1405,7 @@ static int themer_push_image(uint64_t iconView, uint64_t image)
                         &b, sizeof(b),
                         NULL, 0, NULL, 0, NULL, 0, NULL, 0) &&
                     b.w > 0.0) {
-                    radius = b.w * 0.225;
+                    radius = b.w * g_themer_corner;
                 }
                 r_msg2_main_raw(iivLayer, "setCornerRadius:",
                     &radius, sizeof(radius),

@@ -58,4 +58,9 @@ bool themer_stop_in_session(void);
 // the next SB incarnation.
 void themer_forget_remote_state(void);
 
+// SnowBoard Lite cuts the corners of themed icons to this part of their width,
+// or into circles while Circle Icons is on.
+#define THEMER_CORNER 0.225
+void themer_set_circular(bool circular);
+
 #endif /* themer_h */

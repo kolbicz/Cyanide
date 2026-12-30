@@ -253,6 +253,9 @@ static RC_SBIconImageInfo rc_scaled_icon_info(uint64_t cfg, double scale, NSStri
                  r_msg2_main_struct_ret(cfg, "iconImageInfo", &cur, sizeof(cur),
                                         NULL, 0, NULL, 0, NULL, 0, NULL, 0) &&
                  rc_info_plausible(&cur);
+    // Circle Icons' corners aren't the native ones; it puts them back afterwards.
+    if (curOK && fabs(cur.cornerRadius - cur.width / 2.0) < 0.05)
+        cur.cornerRadius = cur.width * (13.5 / 60.0);
     bool haveApplied = rc_info_from_defaults(appliedKey, &applied);
     bool havePrev = rc_info_from_defaults(prevKey, &prev);
     // Cyanide 1.9.0 and earlier always applied a 60 pt @2x base with a

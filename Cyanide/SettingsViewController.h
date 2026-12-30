@@ -37,7 +37,6 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     SectionRepoTweaks,
     SectionLockScreenDuration,
     SectionPasscodeTheme,
-    SectionFloatingDock,
     SectionSupervision,
     SectionCarPlay,
     SectionSwitcherAutoClose,
@@ -145,7 +144,8 @@ extern NSString * const kSettingsLockedPreviewsEnabled;
 extern NSString * const kSettingsSwitcherAutoCloseEnabled;
 extern NSString * const kSettingsCylinderEnabled;
 extern NSString * const kSettingsCylinderEffect;
-// Cylinder is only checked against iOS 18.
+extern NSString * const kSettingsCircleIconsEnabled;
+// Cylinder and Circle Icons are only checked against iOS 18.
 BOOL settings_cylinder_available(void);
 extern NSString * const kSettingsSwitcherAutoCloseBundles;
 // Launch Options: Installer toggles apply at once when kernel access is saved.
